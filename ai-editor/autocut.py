@@ -105,6 +105,7 @@ class Source:
     histd: np.ndarray = field(default=None, repr=False)
     loud: np.ndarray = field(default=None, repr=False)
     score: np.ndarray = field(default=None, repr=False)
+    motion_n: np.ndarray = field(default=None, repr=False)
     scenes: list = field(default_factory=list)
 
 
@@ -204,6 +205,7 @@ def score_all(sources: list[Source], prefer_motion: float) -> None:
         # 晃動：動很大但畫面糊 → 多半是手震
         shake = np.clip(mo - sh, 0, 1) * 0.3
         s.score = base * expo_gate * sharp_gate - shake
+        s.motion_n = mo
         # 鏡頭轉場附近的格子不要用
         for a, b in s.scenes:
             s.score[a] -= 0.5
@@ -266,8 +268,11 @@ def detect_beats(y: np.ndarray, sr: int) -> tuple[float, np.ndarray]:
     while t >= 0:
         beats.append(t)
         t = back[t]
-    beats = np.array(beats[::-1]) * hop / sr
-    return tempo, beats
+    beats = list(np.array(beats[::-1]) * hop / sr)
+    per = period * hop / sr
+    while beats and beats[0] - per >= 0:   # 往前補齊開頭的拍點
+        beats.insert(0, beats[0] - per)
+    return tempo, np.array(beats)
 
 
 # ----------------------------------------------------------------------------
@@ -279,48 +284,63 @@ class Shot:
     start: float        # 來源起點（秒）
     avail: float        # 可用長度（秒）
     score: float
+    motion: float = 0.0
+
+
+@dataclass
+class Slot:
+    role: str           # intro | body | flurry | outro
+    beats: float        # 長度（拍）
+    start: float = 0.0  # 成片時間（秒）
+    dur: float = 0.0
+    trans: str = "cut"  # 進入這一刀的轉場
+    tdur: float = 0.0
+    fx: str = ""        # pushin | punch | neg
 
 
 @dataclass
 class Clip:
     path: str
     kind: str
+    role: str
     src_start: float
     src_dur: float
     out_start: float
     out_dur: float
     speed: float        # <1 表示慢動作
     score: float
+    trans: str
+    tdur: float
+    fx: str
     zoom: str = ""
 
 
-def candidate_shots(sources: list[Source], min_len: float, max_len: float, per_scene: int) -> list[Shot]:
+XFADES = ["diagtl", "diagbr", "wipeleft", "slideleft", "zoomin", "hblur", "fadewhite", "circleopen", "pixelize"]
+
+
+def candidate_shots(sources: list[Source], win: float, min_len: float) -> list[Shot]:
+    """每個鏡頭切成數段候選，每段記下最精彩的位置。"""
     shots = []
+    w = max(1, int(round(win * ANALYSIS_FPS)))
+    wmin = max(1, int(round(min_len * ANALYSIS_FPS)))
+    chunk = max(2 * w, 4 * ANALYSIS_FPS)
     for si, s in enumerate(sources):
         if s.kind == "image":
-            shots.append(Shot(si, 0.0, 1e9, 0.55))
+            shots.append(Shot(si, 0.0, 1e9, 0.55, 0.0))
             continue
-        w = max(1, int(round(max_len * ANALYSIS_FPS)))
-        wmin = max(1, int(round(min_len * ANALYSIS_FPS)))
         for a, b in s.scenes:
-            length = b - a
-            if length < wmin:
-                continue
-            ww = min(w, length)
-            cs = np.concatenate([[0], np.cumsum(s.score[a:b])])
-            means = (cs[ww:] - cs[:-ww]) / ww
-            taken = []
-            order = np.argsort(-means)
-            for i in order:
-                if len(taken) >= per_scene:
-                    break
-                if all(abs(i - t) >= ww for t in taken):
-                    taken.append(i)
-            for i in taken:
-                st = (a + i) / ANALYSIS_FPS
-                avail = min(ww / ANALYSIS_FPS, s.duration - st)
-                if avail >= min_len * 0.98:
-                    shots.append(Shot(si, st, avail, float(means[i])))
+            for ca in range(a, b, chunk):
+                cb = min(b, ca + chunk)
+                if cb - ca < wmin:
+                    continue
+                ww = min(w, cb - ca)
+                cs = np.concatenate([[0], np.cumsum(s.score[ca:cb])])
+                means = (cs[ww:] - cs[:-ww]) / ww
+                i = int(np.argmax(means))
+                st = ca / ANALYSIS_FPS
+                avail = min((cb - ca) / ANALYSIS_FPS, s.duration - st)
+                mot = float(np.mean(s.motion_n[ca + i:ca + i + ww]))
+                shots.append(Shot(si, st, avail, float(means[i]), mot))
     return shots
 
 
@@ -336,62 +356,132 @@ def best_subwindow(src: Source, shot: Shot, dur: float) -> float:
         return shot.start
     cs = np.concatenate([[0], np.cumsum(seg)])
     i = int(np.argmax((cs[w:] - cs[:-w]) / w))
-    return min(shot.start + i / ANALYSIS_FPS, src.duration - dur)
+    return max(0.0, min(shot.start + i / ANALYSIS_FPS, src.duration - dur))
 
 
-def plan_slots(args, beats: np.ndarray | None, tempo: float | None) -> tuple[list[float], float, list[float]]:
-    """回傳每一刀的長度、基本長度、拍點（相對於音樂起點）。"""
-    target_cut = {"fast": 0.9, "medium": 1.7, "slow": 3.0}[args.pace]
-    total = args.duration
-    if beats is None:
-        base = target_cut
-        n = max(1, int(round(total / base)))
-        slots = [base] * n
-        if n >= 4:
-            slots[0] = slots[-1] = base * 1.5
-        return slots, base, []
-
-    period = 60.0 / tempo
-    choices = [1, 2, 4, 8]
-    nb = min(choices, key=lambda c: abs(c * period - target_cut))
-    beats = beats[beats >= 0]
-    # 拍點切成固定間隔；開頭（約前 10%）與結尾用兩倍長度，給觀眾喘口氣
-    cuts, i = [0.0], 0
-    first_beat_idx = 0
-    t_end = min(total, beats[-1]) if len(beats) else total
-    while True:
-        progress = cuts[-1] / max(t_end, 1e-6)
-        step = nb * 2 if progress < 0.10 else nb
-        i += step
-        if first_beat_idx + i >= len(beats):
-            break
-        t = beats[first_beat_idx + i] - beats[first_beat_idx]
-        if t > t_end + 1e-6:
-            break
-        cuts.append(t)
-    if len(cuts) < 2:
-        return [total], total, []
-    slots = list(np.diff(cuts))
-    # 結尾併成較長的一刀
-    if len(slots) >= 3 and slots[-1] < nb * period * 1.5:
-        slots[-2] += slots[-1]
-        slots.pop()
-    return slots, nb * period, cuts
+def beat_time(beats: np.ndarray, b: float) -> float:
+    i = int(math.floor(b))
+    if i >= len(beats) - 1:
+        per = float(np.median(np.diff(beats[-9:]))) if len(beats) > 1 else 0.6
+        return float(beats[-1] + (b - (len(beats) - 1)) * per)
+    return float(beats[i] + (b - i) * (beats[i + 1] - beats[i]))
 
 
-def arrange(shots: list[Shot], sources: list[Source], k: int, order: str, hook: bool, seed: int) -> list[Shot]:
-    rnd = random.Random(seed)
-    nfiles = len(sources)
-    # 多樣性：同一個檔案最多用幾刀
-    cap = max(2, math.ceil(k / max(1, nfiles) * 2))
-    # 品質門檻：明顯比最好的差很多的片段，素材夠用就不拿
+def fill(total: int, nb: int, rnd: random.Random, long_p: float) -> list[int]:
+    out, rem = [], total
+    while rem > 0:
+        ln = 2 * nb if rnd.random() < long_p else nb
+        ln = min(ln, rem)
+        if 0 < rem - ln < max(1, nb // 2):
+            ln = rem
+        out.append(ln)
+        rem -= ln
+    return out
+
+
+def plan_slots(args, beats: np.ndarray, period: float, rnd: random.Random) -> list[Slot]:
+    target = {"fast": 0.9, "medium": 1.7, "slow": 3.0}[args.pace]
+    nb = min([1, 2, 4, 8], key=lambda c: abs(c * period - target))
+    B = max(2 * nb, int(np.searchsorted(beats, args.duration + 1e-6)) - 1)
+    slots: list[Slot] = []
+
+    if args.style == "montage":
+        intro = min(2 * nb, B)
+        slots.append(Slot("intro", intro))
+        rest = B - intro
+        if rest > 0:
+            body = fill(rest, nb, rnd, 0.0)
+            if len(body) >= 2 and body[-1] < 2 * nb:
+                body[-2] += body.pop()
+            for ln in body[:-1]:
+                slots.append(Slot("body", ln))
+            slots.append(Slot("outro", body[-1]))
+    else:
+        intro_len = int(min(max(2 * nb, round(0.07 * B / nb) * nb), 4 * nb))
+        outro_len = max(intro_len, 4)
+        n_intro = 2
+        flur_unit = 0.5 if 0.5 * period >= 0.22 else 1.0
+        flur_beats = 4
+        body = B - n_intro * intro_len - outro_len
+        if body < 4 * nb:
+            n_intro, body = 1, B - intro_len - outro_len
+        if body < 2 * nb:
+            n_intro, intro_len, outro_len = 1, max(1, B // 4), max(1, B // 4)
+            body = B - intro_len - outro_len
+        n_flur = 0
+        if body >= 6 * nb + flur_beats:
+            n_flur = 1
+        if B >= 100 and body >= 16 * nb + 2 * flur_beats:
+            n_flur = 2
+        body -= n_flur * flur_beats
+
+        for _ in range(n_intro):
+            slots.append(Slot("intro", intro_len))
+        parts = [body] if n_flur < 2 else [body // 2, body - body // 2]
+        for pi, part in enumerate(parts):
+            for ln in fill(part, nb, rnd, 0.35):
+                slots.append(Slot("body", ln))
+            if pi < n_flur:
+                for _ in range(int(flur_beats / flur_unit)):
+                    slots.append(Slot("flurry", flur_unit))
+        if n_flur == 1 and len(parts) == 1:
+            pass
+        slots.append(Slot("outro", outro_len))
+
+    pos = 0.0
+    for s in slots:
+        s.start = beat_time(beats, pos)
+        s.dur = beat_time(beats, pos + s.beats) - s.start
+        pos += s.beats
+    shift = slots[0].start
+    for s in slots:
+        s.start -= shift
+
+    # 轉場與特效
+    if args.style == "promo":
+        prev = None
+        flur_idx = [i for i, s in enumerate(slots) if s.role == "flurry"]
+        neg = set(rnd.sample(flur_idx, min(2, len(flur_idx)))) if flur_idx else set()
+        for i, s in enumerate(slots):
+            if s.role == "intro":
+                s.fx = "pushin"
+                if i > 0:
+                    s.trans, s.tdur = "fade", 0.8
+            elif s.role == "outro":
+                s.fx = "pushin"
+                s.trans, s.tdur = "fadewhite", 0.5
+            elif s.role == "flurry":
+                s.fx = "neg" if i in neg else ""
+            else:  # body
+                if prev in ("intro", "flurry"):
+                    s.trans, s.tdur = ("fadewhite", 0.3) if prev == "intro" else ("cut", 0.0)
+                    s.fx = "punch" if prev == "flurry" else ""
+                else:
+                    r = rnd.random()
+                    if r < 0.5:
+                        pass
+                    elif r < 0.65:
+                        s.fx = "punch"
+                    else:
+                        s.trans, s.tdur = rnd.choice(XFADES), 0.3
+            if s.tdur > 0 and i > 0:
+                s.tdur = min(s.tdur, 0.45 * slots[i - 1].dur, 0.45 * s.dur)
+            prev = s.role
+    return slots
+
+
+def assign(slots: list[Slot], shots: list[Shot], sources: list[Source], args, rnd: random.Random):
+    """決定每一刀用哪個片段。回傳 [(slot, shot, 指定起點或 None)]"""
+    main = [s for s in slots if s.role != "flurry"]
+    k = len(main)
+    is_img = lambda sh: sources[sh.src].kind == "image"
     ranked = sorted(shots, key=lambda x: -x.score)
     floor = 0.35 * ranked[0].score
     good = [s for s in ranked if s.score >= floor]
     if len(good) >= k:
         ranked = good
-    used = {}
-    picked = []
+    cap = max(2, math.ceil(k / max(1, len(sources)) * 2))
+    used, picked = {}, []
     for sh in ranked:
         if len(picked) >= k:
             break
@@ -399,36 +489,107 @@ def arrange(shots: list[Shot], sources: list[Source], k: int, order: str, hook: 
             continue
         picked.append(sh)
         used[sh.src] = used.get(sh.src, 0) + 1
-    if len(picked) < k:  # 素材不夠就放寬限制
-        rest = [s for s in ranked if s not in picked]
-        picked += rest[:k - len(picked)]
+    for sh in ranked:
+        if len(picked) >= k:
+            break
+        if sh not in picked:
+            picked.append(sh)
+    reuse = []
+    while len(picked) + len(reuse) < k:   # 素材不夠：重複使用好的片段（換不同位置）
+        reuse.append(ranked[len(reuse) % len(ranked)])
 
-    hook_shot = None
-    if hook and len(picked) > 2:
-        hook_shot = max(picked, key=lambda x: x.score)
-        picked.remove(hook_shot)
+    fits = lambda sh, d: is_img(sh) or sh.avail * 2 >= d
+    pool = picked[:]
+    chrono = lambda x: (sources[x.src].ctime, sources[x.src].path, x.start)
 
-    if order == "chrono":
-        picked.sort(key=lambda x: (sources[x.src].ctime, sources[x.src].path, x.start))
-    elif order == "score":
-        picked.sort(key=lambda x: -x.score)
-    elif order == "build":   # 由平靜慢慢堆到高潮
-        picked.sort(key=lambda x: x.score)
+    def take(cands, key):
+        sh = min(cands, key=key)
+        pool.remove(sh)
+        return sh
+
+    outro_s = [s for s in main if s.role == "outro"]
+    intro_s = [s for s in main if s.role == "intro"]
+    body_s = [s for s in main if s.role == "body"]
+    hero = None
+    if outro_s and pool:
+        c = [x for x in pool if fits(x, outro_s[0].dur)] or pool
+        hero = take(c, key=lambda x: -(x.score - 0.4 * x.motion + (0.15 if is_img(x) else 0)))
+    intro = []
+    if args.hook and pool:
+        intro.append(take(pool, key=lambda x: -x.score))
+    if args.style == "promo":
+        med = float(np.median([x.score for x in pool])) if pool else 0
+        while len(intro) < len(intro_s) and pool:
+            c = [x for x in pool if fits(x, intro_s[0].dur) and x.score >= med] or pool
+            intro.append(take(c, key=lambda x: x.motion))
+        h = 1 if args.hook and intro else 0
+        intro[h:] = sorted(intro[h:], key=chrono)
     else:
-        rnd.shuffle(picked)
-    if hook_shot:
-        picked.insert(0, hook_shot)
-    return picked
+        while len(intro) < len(intro_s) and pool:
+            intro.append(take(pool, key=chrono) if args.order == "chrono" else take(pool, key=lambda x: -x.score))
+
+    body = pool + reuse
+    if args.order == "chrono":
+        body.sort(key=chrono)
+    elif args.order == "score":
+        body.sort(key=lambda x: -x.score)
+    elif args.order == "build":
+        body.sort(key=lambda x: x.score)
+    else:
+        rnd.shuffle(body)
+    # 同一支影片不要連續出現
+    for i in range(1, len(body)):
+        if body[i].src == body[i - 1].src:
+            for j in range(i + 1, len(body)):
+                if body[j].src != body[i - 1].src:
+                    body.insert(i, body.pop(j))
+                    break
+    # 長度不夠的片段跟後面的交換
+    for i, s in enumerate(body_s[:len(body)]):
+        if not fits(body[i], s.dur):
+            for j in range(i + 1, len(body)):
+                if fits(body[j], s.dur):
+                    body[i], body[j] = body[j], body[i]
+                    break
+
+    fp = [x for x in shots if not is_img(x) and x.score >= floor] or [x for x in shots if not is_img(x)] or shots
+    flur_pool = sorted(fp, key=lambda x: -(x.score + 0.5 * x.motion))
+    order = {"intro": iter(intro), "body": iter(body), "outro": iter([hero] if hero else [])}
+    reused = set(id(x) for x in reuse)
+    out, fi = [], 0
+    for s in slots:
+        if s.role == "flurry":
+            sh = flur_pool[fi % len(flur_pool)]
+            fi += 1
+            st = sh.start + rnd.random() * max(0.0, sh.avail - s.dur - 0.5)
+            out.append((s, sh, st))
+            continue
+        sh = next(order[s.role], None)
+        if sh is None:
+            continue
+        st = None
+        if id(sh) in reused and not is_img(sh):
+            st = sh.start + rnd.random() * max(0.0, sh.avail - s.dur)
+        out.append((s, sh, st))
+    return out
 
 
 # ----------------------------------------------------------------------------
 # 算圖
 # ----------------------------------------------------------------------------
+LOOKS = {
+    "natural": "eq=contrast=1.06:saturation=1.15:gamma=0.98",
+    "cinematic": ("colorbalance=rs=-0.06:gs=-0.01:bs=0.07:rh=0.07:gh=0.02:bh=-0.07,"
+                  "eq=contrast=1.12:saturation=0.9:gamma=0.96,vignette=angle=PI/5"),
+    "none": "",
+}
+
+
 def fit_filter(W: int, H: int, mode: str) -> str:
     if mode == "blur":
-        return (f"split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+        return (f"split[fa][fb];[fa]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                 f"boxblur=24:2,eq=brightness=-0.06[bg];"
-                f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+                f"[fb]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
                 f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
     return f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
 
@@ -441,59 +602,138 @@ ZOOMS = {
 }
 
 
-def render_clip(clip: Clip, idx: int, nframes: int, tmp: str, args, W: int, H: int, has_audio: bool,
-                first: bool, last: bool) -> str:
+def render_clip(c: Clip, idx: int, nframes: int, tail: int, tmp: str, args, W: int, H: int,
+                use_audio: bool, first: bool, last: bool) -> str:
     fps = args.fps
     dur = nframes / fps
+    alldur = (nframes + tail) / fps
     out = os.path.join(tmp, f"clip_{idx:04d}.mkv")
-    grade = "eq=contrast=1.06:saturation=1.15:gamma=0.98," if args.grade else ""
-    fades = ""
+
+    if c.kind == "image":
+        n = max(1, nframes + tail - 1)
+        z, x, y = (e.format(n=n) for e in ZOOMS[c.zoom])
+        base = (f"[0:v]scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
+                f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={fps}")
+        inputs = ["-loop", "1", "-framerate", str(fps), "-t", f"{alldur + 1:.3f}", "-i", c.path]
+    else:
+        sp = f"setpts={1 / c.speed:.5f}*(PTS-STARTPTS)" if c.speed < 0.999 else "setpts=PTS-STARTPTS"
+        base = f"[0:v]{sp},fps={fps},{fit_filter(W, H, args.fit)}"
+        if c.fx == "pushin":
+            base += f",scale=w='trunc({W}*(1+0.08*t/{alldur:.3f})/2)*2':h=-2:eval=frame,crop={W}:{H}"
+        elif c.fx == "punch":
+            base += f",scale=w='trunc({W}*(1+0.18*pow(max(0,1-t/0.3),2))/2)*2':h=-2:eval=frame,crop={W}:{H}"
+        inputs = ["-ss", f"{c.src_start:.3f}", "-t", f"{c.src_dur + 0.5:.3f}", "-i", c.path]
+
+    post = []
+    look = LOOKS[args.look]
+    if look:
+        post.append(look)
+    if c.role == "intro" and args.style == "promo":
+        post.append("eq=brightness=-0.04:saturation=0.85")
+    if c.fx == "neg":
+        post.append("negate=enable='lt(t,0.07)'")
+    post += ["setsar=1", "format=yuv420p"]
+    graph = base + "," + ",".join(post)
+
+    if last and args.logo:
+        inputs += ["-loop", "1", "-i", args.logo]
+        lw = int(W * (0.32 if args.logo_pos == "center" else 0.16)) // 2 * 2
+        pos = "(W-w)/2:(H-h)/2" if args.logo_pos == "center" else f"W-w-{W // 30}:H-h-{H // 20}"
+        graph += (f"[b];[1:v]scale={lw}:-1,format=rgba,fade=in:st={min(0.6, dur / 3):.2f}:d=0.8:alpha=1[lg];"
+                  f"[b][lg]overlay={pos}:shortest=1")
+    fades = []
     if first:
-        fades += f",fade=in:st=0:d={min(0.4, dur / 2):.3f}"
+        fades.append(f"fade=in:st=0:d={min(0.8 if args.style == 'promo' else 0.4, dur / 2):.3f}")
     if last:
         fd = min(args.fade_out, dur)
-        fades += f",fade=out:st={dur - fd:.3f}:d={fd:.3f}"
+        fades.append(f"fade=out:st={dur - fd:.3f}:d={fd:.3f}")
+    fades.append("tpad=stop_mode=clone:stop_duration=5")
+    vf = graph + "," + ",".join(fades) + "[v]"
 
-    if clip.kind == "image":
-        n = max(1, nframes - 1)
-        z, x, y = (e.format(n=n) for e in ZOOMS[clip.zoom])
-        vf = (f"[0:v]scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
-              f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={fps},{grade}setsar=1,format=yuv420p{fades}[v]")
-        inputs = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur + 1:.3f}", "-i", clip.path]
-        af = f"anullsrc=r=48000:cl=stereo,atrim=0:{dur:.4f}[a]"
+    if use_audio:
+        tempo = f"atempo={c.speed:.5f}," if c.speed < 0.999 else ""
+        af = (f"[0:a]{tempo}aresample=48000,aformat=channel_layouts=stereo,"
+              f"apad,atrim=0:{dur:.4f},asetpts=PTS-STARTPTS[a]")
     else:
-        speed_f = f"setpts={1 / clip.speed:.5f}*(PTS-STARTPTS)," if clip.speed < 0.999 else "setpts=PTS-STARTPTS,"
-        vf = (f"[0:v]{speed_f}fps={fps},{fit_filter(W, H, args.fit)},{grade}setsar=1,format=yuv420p{fades}[v]")
-        inputs = ["-ss", f"{clip.src_start:.3f}", "-t", f"{clip.src_dur + 0.5:.3f}", "-i", clip.path]
-        if has_audio:
-            tempo = f"atempo={clip.speed:.5f}," if clip.speed < 0.999 else ""
-            af = (f"[0:a]{tempo}aresample=48000,aformat=channel_layouts=stereo,"
-                  f"apad,atrim=0:{dur:.4f},asetpts=PTS-STARTPTS[a]")
-        else:
-            af = f"anullsrc=r=48000:cl=stereo,atrim=0:{dur:.4f}[a]"
+        af = f"anullsrc=r=48000:cl=stereo,atrim=0:{dur:.4f}[a]"
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs,
            "-filter_complex", f"{vf};{af}", "-map", "[v]", "-map", "[a]",
-           "-frames:v", str(nframes), "-r", str(fps),
-           "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf), "-pix_fmt", "yuv420p",
+           "-frames:v", str(nframes + tail), "-r", str(fps),
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", str(max(10, args.crf - 4)), "-pix_fmt", "yuv420p",
            "-c:a", "pcm_s16le", out]
     run(cmd)
     return out
 
 
+def assemble(parts: list[str], clips: list[Clip], frames: list[tuple[int, int, int]], args, keep: float,
+             out_path: str) -> float:
+    fps = args.fps
+    n = len(parts)
+    total = frames[-1][0] + frames[-1][1]
+    dur = total / fps
+    inputs = []
+    for p in parts:
+        inputs += ["-i", p]
+    fc = []
+    for i in range(n):
+        fc.append(f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
+        fc.append(f"[{i}:a]asetpts=PTS-STARTPTS[a{i}]")
+    cur = "v0"
+    for i in range(1, n):
+        start_f = frames[i][0]
+        tail_prev = frames[i - 1][2]
+        nxt = f"x{i}"
+        if tail_prev > 0:
+            fc.append(f"[{cur}][v{i}]xfade=transition={clips[i].trans}:duration={tail_prev / fps:.4f}:"
+                      f"offset={start_f / fps:.4f}[{nxt}]")
+        else:
+            fc.append(f"[{cur}][v{i}]concat=n=2:v=1:a=0[{nxt}]")
+        cur = nxt
+    fc.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[ac]")
+    if args.music:
+        fo = min(args.fade_out + 0.5, dur)
+        fc.append(f"[ac]volume={keep}[a0m]")
+        fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{dur:.3f},"
+                  f"afade=t=in:st=0:d=0.05,afade=t=out:st={dur - fo:.3f}:d={fo:.3f},volume={args.music_volume}[a1m]")
+        fc.append("[a0m][a1m]amix=inputs=2:duration=first:normalize=0,"
+                  "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]")
+        inputs += ["-ss", f"{args.music_start:.3f}", "-i", args.music]
+    else:
+        fc.append(f"[ac]volume={keep},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]")
+    script = os.path.join(os.path.dirname(parts[0]), "graph.txt")
+    with open(script, "w") as f:
+        f.write(";\n".join(fc))
+    cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex_script", script,
+           "-map", f"[{cur}]", "-map", "[aout]", "-frames:v", str(total), "-r", str(fps),
+           "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf), "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-t", f"{dur:.3f}", "-movflags", "+faststart", out_path]
+    run(cmd)
+    return dur
+
+
+# ----------------------------------------------------------------------------
+# 主程式
+# ----------------------------------------------------------------------------
 def main() -> None:
     ap = argparse.ArgumentParser(description="素材自動成片：挑精彩片段、跟著音樂節拍剪、不上字幕")
     ap.add_argument("input", help="素材資料夾（影片、照片），或多個檔案用逗號隔開")
     ap.add_argument("-o", "--output", default="output.mp4", help="輸出檔名（預設 output.mp4）")
+    ap.add_argument("--style", choices=["promo", "montage"], default="promo",
+                    help="promo=宣傳片（慢開場、轉場、快切高潮、主視覺收尾）；montage=單純跟拍硬切")
     ap.add_argument("--music", help="背景音樂檔（mp3/wav/m4a…）；有給就會跟著節拍剪")
     ap.add_argument("--music-start", type=float, default=0.0, help="音樂從第幾秒開始用")
     ap.add_argument("--duration", type=float, default=None, help="成片長度（秒），預設 60 或音樂長度")
     ap.add_argument("--aspect", default="16:9", help="畫面比例：16:9、9:16、1:1、4:5")
-    ap.add_argument("--height", type=int, default=1080, help="輸出畫面高度（16:9 時 1080 = 1920x1080）")
+    ap.add_argument("--height", type=int, default=1080, help="輸出畫質（短邊像素，1080 = 1920x1080）")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--pace", choices=["fast", "medium", "slow"], default="medium", help="剪接節奏")
     ap.add_argument("--order", choices=["chrono", "score", "build", "random"], default="chrono",
-                    help="排列方式：chrono=依拍攝時間、score=精彩優先、build=由弱到強、random")
+                    help="中段排列：chrono=依拍攝時間、score=精彩優先、build=由弱到強、random")
     ap.add_argument("--hook", action="store_true", help="把最精彩的一刀放在最前面當開場")
+    ap.add_argument("--look", choices=["cinematic", "natural", "none"], default=None,
+                    help="調色：cinematic=電影感（暗部偏青、亮部偏暖、暗角）、natural=輕微提亮、none=不調")
+    ap.add_argument("--logo", help="結尾要浮現的 Logo 圖檔（建議透明背景 PNG）")
+    ap.add_argument("--logo-pos", choices=["center", "corner"], default="center")
     ap.add_argument("--fit", choices=["crop", "blur"], default="crop",
                     help="比例不合時：crop=裁切填滿、blur=模糊背景+完整畫面")
     ap.add_argument("--motion", type=float, default=0.30, help="偏好動態畫面的程度（0~0.6）")
@@ -502,36 +742,39 @@ def main() -> None:
                     help="原始現場聲音音量 0~1（有音樂預設 0、沒音樂預設 1）")
     ap.add_argument("--music-volume", type=float, default=1.0)
     ap.add_argument("--fade-out", type=float, default=1.0, help="結尾淡出秒數")
-    ap.add_argument("--no-grade", dest="grade", action="store_false", help="不要套輕微調色")
     ap.add_argument("--no-slowmo", dest="slowmo", action="store_false",
                     help="片段不夠長時不要用慢動作補")
     ap.add_argument("--preview", action="store_true", help="快速低畫質預覽")
     ap.add_argument("--plan-only", action="store_true", help="只輸出剪輯清單（JSON），不算圖")
-    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--seed", type=int, default=7, help="換個數字，轉場與排列會不一樣")
     ap.add_argument("--crf", type=int, default=18)
     ap.add_argument("--preset", default="medium")
     args = ap.parse_args()
     check_tools()
+    if args.look is None:
+        args.look = "cinematic" if args.style == "promo" else "natural"
+    if args.logo and not os.path.isfile(args.logo):
+        raise SystemExit(f"找不到 Logo 檔：{args.logo}")
 
     if args.preview:
         args.height, args.crf, args.preset = 360, 28, "veryfast"
     aw, ah = (float(x) for x in args.aspect.split(":"))
-    H = args.height - args.height % 2
-    W = int(round(H * aw / ah / 2)) * 2
-    if aw < ah:  # 直式：height 參數仍代表短邊
-        W = args.height - args.height % 2
-        H = int(round(W * ah / aw / 2)) * 2
+    short = args.height - args.height % 2
+    if aw >= ah:
+        H, W = short, int(round(short * aw / ah / 2)) * 2
+    else:
+        W, H = short, int(round(short * ah / aw / 2)) * 2
 
     # ---- 收集素材 ----
     if os.path.isdir(args.input):
         files = sorted(os.path.join(args.input, f) for f in os.listdir(args.input))
     else:
         files = [f.strip() for f in args.input.split(",")]
-    music_abs = os.path.abspath(args.music) if args.music else None
+    skip = {os.path.abspath(x) for x in (args.music, args.logo) if x}
     sources: list[Source] = []
     for f in files:
         ext = os.path.splitext(f)[1].lower()
-        if os.path.abspath(f) == music_abs or os.path.basename(f).startswith("."):
+        if os.path.abspath(f) in skip or os.path.basename(f).startswith("."):
             continue
         if ext not in VIDEO_EXT | IMAGE_EXT:
             continue
@@ -540,8 +783,7 @@ def main() -> None:
         except subprocess.CalledProcessError:
             log(f"略過（讀不到）：{f}")
             continue
-        has_v = any(s.get("codec_type") == "video" for s in info.get("streams", []))
-        if not has_v:
+        if not any(s.get("codec_type") == "video" for s in info.get("streams", [])):
             continue
         kind = "image" if ext in IMAGE_EXT else "video"
         dur = float(info.get("format", {}).get("duration") or 0)
@@ -564,113 +806,103 @@ def main() -> None:
                 log(f"  略過：{e}")
                 s.kind = "bad"
     sources = [s for s in sources if s.kind != "bad"]
+    if not sources:
+        raise SystemExit("沒有可用的素材")
     score_all(sources, args.motion)
 
     # ---- 音樂 ----
-    beats = tempo = None
-    music_len = None
+    beats, tempo, music_len = None, None, None
     if args.music:
         sr = 22050
         y = load_audio(args.music, sr, args.music_start)
         music_len = len(y) / sr
         try:
             tempo, beats = detect_beats(y, sr)
-            # 讓第一個拍點對齊成片的第 0 秒
-            offset = float(beats[0])
+            offset = float(beats[0])           # 讓第一個拍點對齊成片的第 0 秒
             args.music_start += offset
             beats = beats - offset
             music_len -= offset
-            log(f"音樂：{music_len:.1f}s，偵測速度約 {tempo:.1f} BPM，{len(beats)} 個拍點")
+            log(f"音樂：{music_len:.1f}s，速度約 {60 / float(np.median(np.diff(beats))):.1f} BPM，{len(beats)} 個拍點")
         except ValueError as e:
             log(f"節拍偵測失敗（{e}），改用固定節奏")
+            beats = None
     if args.duration is None:
         args.duration = min(60.0, music_len) if music_len else 60.0
     if music_len:
         args.duration = min(args.duration, music_len)
+    if beats is None:   # 沒有音樂：用 100 BPM 的虛擬節拍
+        beats = np.arange(0, args.duration + 60, 0.6)
+    period = float(np.median(np.diff(beats)))
 
-    slots, base, cut_times = plan_slots(args, beats, tempo)
-    min_slot, max_slot = min(slots), max(slots)
-    shots = candidate_shots(sources, min_slot, max_slot, per_scene=3)
+    rnd = random.Random(args.seed)
+    slots = plan_slots(args, beats, period, rnd)
+    body_d = [s.dur for s in slots if s.role == "body"] or [s.dur for s in slots]
+    shots = candidate_shots(sources, max(body_d), min(body_d) * 0.5)
     if not shots:
         raise SystemExit("素材太短，找不到可用片段；試試 --pace fast")
-    if len(shots) < len(slots):
-        # 素材不夠：多抓幾刀，再不夠就縮短成片
-        shots = candidate_shots(sources, min_slot, max_slot, per_scene=4)
-        if len(shots) < len(slots):
-            log(f"素材只夠剪 {len(shots)} 刀（原規劃 {len(slots)} 刀），成片會縮短")
-            slots = slots[:len(shots)]
-    picked = arrange(shots, sources, len(slots), args.order, args.hook, args.seed)
+    assignment = assign(slots, shots, sources, args, rnd)
 
     # ---- 組合剪輯清單 ----
-    rnd = random.Random(args.seed)
     clips: list[Clip] = []
-    t = 0.0
-    for sh, d in zip(picked, slots):
+    for i, (s, sh, forced) in enumerate(assignment):
         src = sources[sh.src]
+        nxt_t = assignment[i + 1][0].tdur if i + 1 < len(assignment) else 0.0
+        need = s.dur + nxt_t
         speed = 1.0
-        if src.kind == "video" and sh.avail < d:
-            if args.slowmo:
-                speed = max(0.5, sh.avail / d)
-            src_dur = d * speed
-        else:
-            src_dur = d
-        start = best_subwindow(src, sh, src_dur)
-        clips.append(Clip(src.path, src.kind, round(start, 3), round(src_dur, 3), round(t, 3), round(d, 3),
-                          round(speed, 3), round(sh.score, 3),
+        if src.kind == "video" and sh.avail < need and args.slowmo:
+            speed = max(0.5, sh.avail / need)
+        src_dur = need * speed
+        start = forced if forced is not None else best_subwindow(src, sh, min(src_dur, sh.avail))
+        if src.kind == "video":
+            start = max(0.0, min(start, src.duration - min(src_dur, src.duration)))
+        clips.append(Clip(src.path, src.kind, s.role, round(start, 3), round(src_dur, 3), round(s.start, 3),
+                          round(s.dur, 3), round(speed, 3), round(sh.score, 3), s.trans, round(s.tdur, 3), s.fx,
                           zoom=rnd.choice(list(ZOOMS)) if src.kind == "image" else ""))
-        t += d
+    # 依實際排到的鏡頭重新計算時間（素材不夠時可能少幾刀）
+    t = 0.0
+    for c in clips:
+        c.out_start = round(t, 3)
+        t += c.out_dur
+    if clips:
+        clips[0].trans, clips[0].tdur = "cut", 0.0
     total = t
 
-    plan = {"output": args.output, "size": f"{W}x{H}", "fps": args.fps, "duration": round(total, 3),
-            "tempo": round(tempo, 2) if tempo else None, "clips": [asdict(c) for c in clips]}
+    plan = {"output": args.output, "style": args.style, "size": f"{W}x{H}", "fps": args.fps,
+            "duration": round(total, 3), "tempo": round(60 / period, 2) if args.music else None,
+            "clips": [asdict(c) for c in clips]}
     plan_path = os.path.splitext(args.output)[0] + ".plan.json"
     with open(plan_path, "w", encoding="utf-8") as f:
         json.dump(plan, f, ensure_ascii=False, indent=2)
-    log(f"剪輯清單：{len(clips)} 刀，共 {total:.1f}s → {plan_path}")
+    roles = {r: sum(c.role == r for c in clips) for r in ("intro", "body", "flurry", "outro")}
+    log(f"剪輯清單：{len(clips)} 刀（開場 {roles['intro']}、中段 {roles['body']}、快切 {roles['flurry']}、"
+        f"結尾 {roles['outro']}），共 {total:.1f}s → {plan_path}")
     if args.plan_only:
         return
 
     # ---- 算圖 ----
     keep = args.keep_audio if args.keep_audio is not None else (0.0 if args.music else 1.0)
+    fps = args.fps
+    frames = []   # (起始格, 格數, 尾巴格數)
+    for i, c in enumerate(clips):
+        a = round(c.out_start * fps)
+        b = round((c.out_start + c.out_dur) * fps)
+        tail = round(clips[i + 1].tdur * fps) if i + 1 < len(clips) else 0
+        frames.append((a, max(1, b - a), tail))
+    has_audio = {s.path: s.has_audio for s in sources}
     tmp = tempfile.mkdtemp(prefix="autocut_")
     try:
         parts = []
-        frame_pos = 0
         for i, c in enumerate(clips):
-            end_frame = round((c.out_start + c.out_dur) * args.fps)
-            nframes = max(1, end_frame - frame_pos)
-            frame_pos = end_frame
-            log(f"[算圖 {i + 1}/{len(clips)}] {os.path.basename(c.path)} @ {c.src_start:.1f}s "
-                f"長 {c.out_dur:.2f}s" + (f"（慢動作 {c.speed:.2f}x）" if c.speed < 0.999 else ""))
-            src_has_audio = next(s.has_audio for s in sources if s.path == c.path)
-            parts.append(render_clip(c, i, nframes, tmp, args, W, H, src_has_audio and keep > 0,
+            a, n, tail = frames[i]
+            label = {"intro": "開場", "body": "中段", "flurry": "快切", "outro": "結尾"}[c.role]
+            extra = (f" 慢動作{c.speed:.2f}x" if c.speed < 0.999 else "") + (f" 轉場:{c.trans}" if c.tdur else "") \
+                + (f" 特效:{c.fx}" if c.fx else "")
+            log(f"[算圖 {i + 1}/{len(clips)}] {label} {os.path.basename(c.path)} @ {c.src_start:.1f}s "
+                f"長 {c.out_dur:.2f}s{extra}")
+            parts.append(render_clip(c, i, n, tail, tmp, args, W, H, has_audio[c.path] and keep > 0,
                                      first=(i == 0), last=(i == len(clips) - 1)))
-        lst = os.path.join(tmp, "list.txt")
-        with open(lst, "w") as f:
-            for p in parts:
-                f.write(f"file '{p}'\n")
-        joined = os.path.join(tmp, "joined.mkv")
-        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", joined])
-
-        dur = frame_pos / args.fps
-        if args.music:
-            fo = min(args.fade_out + 0.5, dur)
-            fc = (f"[0:a]volume={keep}[a0];"
-                  f"[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{dur:.3f},"
-                  f"afade=t=in:st=0:d=0.05,afade=t=out:st={dur - fo:.3f}:d={fo:.3f},volume={args.music_volume}[a1];"
-                  f"[a0][a1]amix=inputs=2:duration=first:normalize=0,"
-                  f"loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")
-            cmd = ["ffmpeg", "-y", "-v", "error", "-i", joined,
-                   "-ss", f"{args.music_start:.3f}", "-i", args.music,
-                   "-filter_complex", fc, "-map", "0:v", "-map", "[a]"]
-        else:
-            cmd = ["ffmpeg", "-y", "-v", "error", "-i", joined,
-                   "-af", f"volume={keep},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000",
-                   "-map", "0:v", "-map", "0:a"]
-        cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{dur:.3f}",
-                "-movflags", "+faststart", args.output]
-        log("混音、輸出中…")
-        run(cmd)
+        log("組合轉場、混音、輸出中…")
+        dur = assemble(parts, clips, frames, args, keep, args.output)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     log(f"完成：{args.output}（{W}x{H}，{dur:.1f}s，{len(clips)} 刀，無字幕）")
