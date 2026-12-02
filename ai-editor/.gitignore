@@ -1,0 +1,4 @@
+test_media/
+*.mp4
+*.plan.json
+__pycache__/
