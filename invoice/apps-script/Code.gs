@@ -308,7 +308,9 @@ function resetToken() {
 // ===== 內部工具（結尾有底線的函式網頁無法直接呼叫） =====
 
 function getApiKey_() {
-  return PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') || '';
+  // 貼上時常多帶空白、換行或引號，先清掉
+  var key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') || '';
+  return key.replace(/[\s"'“”‘’]/g, '');
 }
 
 function checkToken_(token) {
