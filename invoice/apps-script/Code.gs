@@ -423,6 +423,11 @@ function fixLayout_(sheet) {
   if (width === 0) { formatSheet_(sheet); return; }
   var old = sheet.getRange(1, 1, 1, width).getValues()[0].map(String);
   if (old.join('|') === HEADERS.join('|')) return;
+  // 只整理這個系統以前建立的工作表；使用者自己的同名工作表不要動
+  if (old.indexOf('發票日期') < 0 || old.indexOf('總金額') < 0) {
+    throw new Error('試算表裡已經有一張「' + sheet.getName() + '」工作表，但不是這個系統建立的。' +
+      '請把它改名（例如「' + sheet.getName() + ' 舊」）再試一次');
+  }
 
   var n = sheet.getLastRow() - 1;
   var values = n > 0 ? sheet.getRange(2, 1, n, width).getValues() : [];
