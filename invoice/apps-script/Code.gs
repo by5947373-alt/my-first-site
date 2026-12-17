@@ -3,8 +3,11 @@
  *
  * 做的事：
  *   1. 收手機傳來的發票資料與照片；照片可交給 Claude AI 讀出日期、金額、店家等文字
- *   2. 照片存進 Google 雲端硬碟「發票照片/YYYY-MM」資料夾
- *   3. 資料寫進指定的 Google 試算表，依發票月份放進「YYYY-MM」工作表（沒有就自動建立）
+ *   2. 照片存進 Google 雲端硬碟「發票照片/帳戶/YYYY-MM」資料夾
+ *   3. 資料寫進該帳戶的 Google 試算表，依發票月份放進「YYYY-MM」工作表（沒有就自動建立）
+ *
+ * 帳戶：主試算表裡的「帳戶設定」工作表，一列一個帳戶（名稱 + 試算表網址）。
+ *   網址留空會自動建立一份新的試算表。手機上也可以直接新增帳戶。
  *
  * 安裝步驟請看 invoice/README.md。
  */
@@ -25,6 +28,7 @@ var CATEGORIES = ['餐飲', '交通', '日用品', '辦公', '娛樂', '醫療',
 
 var HEADERS = ['發票日期', '票據類型', '賣方名稱', '總金額', '類別', '品項', '備註', '照片'];
 var COL = { date: 0, docType: 1, seller: 2, total: 3, category: 4 }; // 欄位位置（從 0 算）
+var ACCOUNT_SHEET = '帳戶設定';
 
 // ===== 網頁入口 =====
 
@@ -32,7 +36,7 @@ var COL = { date: 0, docType: 1, seller: 2, total: 3, category: 4 }; // 欄位�
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'list') {
-    return json_(safely_(function () { return listMonth(p.token, p.month); }));
+    return json_(safely_(function () { return listMonth(p.token, p.month, p.account); }));
   }
   if (p.action === 'ping') {
     return json_(safely_(function () { return ping(p.token); }));
@@ -54,6 +58,7 @@ function doPost(e) {
   return json_(safely_(function () {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (body.action === 'read') return readReceipt(body.token, body.photo);
+    if (body.action === 'addAccount') return addAccount(body.token, body.name);
     return saveInvoice(body.token, body.invoice);
   }));
 }
@@ -62,7 +67,31 @@ function doPost(e) {
 
 function ping(token) {
   checkToken_(token);
-  return { ok: true, spreadsheet: getSpreadsheet_().getName(), aiEnabled: !!getApiKey_() };
+  return {
+    ok: true, spreadsheet: getSpreadsheet_().getName(), aiEnabled: !!getApiKey_(),
+    accounts: listAccounts_().map(function (a) { return a.name; }),
+  };
+}
+
+/** 從手機新增帳戶：在「帳戶設定」加一列，並替它建立一份新的試算表。 */
+function addAccount(token, name) {
+  checkToken_(token);
+  name = String(name || '').trim();
+  if (!name || name.length > 20) throw new Error('帳戶名稱要 1–20 個字');
+  if (/^[=+\-@]/.test(name) || /[\/\\]/.test(name)) throw new Error('帳戶名稱不能用 = + - @ 開頭，也不能有斜線');
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var accounts = listAccounts_();
+    if (accounts.some(function (a) { return a.name === name; })) throw new Error('已經有「' + name + '」這個帳戶了');
+    var sheet = getSpreadsheet_().getSheetByName(ACCOUNT_SHEET);
+    sheet.appendRow([name, '']);
+    getAccountSpreadsheet_(name); // 網址空白 → 建立新試算表並寫回網址
+    return { ok: true, accounts: listAccounts_().map(function (a) { return a.name; }) };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -183,7 +212,8 @@ function saveInvoice(token, inv) {
   lock.waitLock(20000);
   try {
     var month = inv.date.slice(0, 7); // YYYY-MM
-    var sheet = getMonthSheet_(month);
+    var account = resolveAccount_(inv.account);
+    var sheet = getMonthSheet_(month, getAccountSpreadsheet_(account));
 
     if (!inv.sellerName && inv.sellerId) inv.sellerName = lookupSeller_(inv.sellerId);
 
@@ -201,7 +231,7 @@ function saveInvoice(token, inv) {
 
     var photoCell = '';
     if (inv.photo) {
-      var url = savePhoto_(inv.photo, month, inv);
+      var url = savePhoto_(inv.photo, account, month, inv);
       photoCell = '=HYPERLINK("' + url + '","查看照片")';
     }
 
@@ -209,19 +239,20 @@ function saveInvoice(token, inv) {
       inv.date, inv.docType, inv.sellerName, inv.total, inv.category, inv.items, inv.note, photoCell,
     ]);
 
-    return { ok: true, sheet: month, sellerName: inv.sellerName };
+    return { ok: true, sheet: month, account: account, sellerName: inv.sellerName };
   } finally {
     lock.releaseLock();
   }
 }
 
 /** 列出某個月份的發票與合計。month 格式 YYYY-MM，空白代表本月。 */
-function listMonth(token, month) {
+function listMonth(token, month, account) {
   checkToken_(token);
+  account = resolveAccount_(account);
   month = /^\d{4}-\d{2}$/.test(month || '') ? month
     : Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM');
 
-  var sheet = getSpreadsheet_().getSheetByName(month);
+  var sheet = getAccountSpreadsheet_(account).getSheetByName(month);
   var rows = [];
   if (sheet) fixLayout_(sheet);
   if (sheet && sheet.getLastRow() > 1) {
@@ -234,7 +265,7 @@ function listMonth(token, month) {
     }).reverse();
   }
   var total = rows.reduce(function (s, r) { return s + r.total; }, 0);
-  return { ok: true, month: month, count: rows.length, total: total, rows: rows.slice(0, 50) };
+  return { ok: true, account: account, month: month, count: rows.length, total: total, rows: rows.slice(0, 50) };
 }
 
 // ===== 第一次使用：在編輯器裡選 setup 按「執行」 =====
@@ -249,8 +280,10 @@ function setup() {
   }
   var ss = getSpreadsheet_();
   getFolder_(CONFIG.PHOTO_FOLDER, DriveApp.getRootFolder());
-  getMonthSheet_(Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM'));
+  var accounts = listAccounts_();
+  getMonthSheet_(Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM'), getAccountSpreadsheet_(accounts[0].name));
   Logger.log('試算表：' + ss.getName() + '  ' + ss.getUrl());
+  Logger.log('帳戶：' + accounts.map(function (a) { return a.name; }).join('、') + '（在「' + ACCOUNT_SHEET + '」工作表增減）');
   Logger.log('通行碼（手機第一次開啟時要輸入）：' + token);
   Logger.log(getApiKey_() ? 'Claude AI 讀取：已啟用'
     : 'Claude AI 讀取：未啟用（到「專案設定 → 指令碼屬性」新增 ANTHROPIC_API_KEY）');
@@ -291,9 +324,65 @@ function getSpreadsheet_() {
   return ss;
 }
 
+/**
+ * 讀「帳戶設定」工作表。第一次使用時自動建立，預設一個帳戶「我」= 主試算表本身。
+ * 回傳 [{ name, url, row }]，順序跟表上一樣；第一個是預設帳戶。
+ */
+function listAccounts_() {
+  var main = getSpreadsheet_();
+  var sheet = main.getSheetByName(ACCOUNT_SHEET);
+  if (!sheet) {
+    sheet = main.insertSheet(ACCOUNT_SHEET, main.getSheets().length);
+    sheet.getRange(1, 1, 1, 2).setValues([['帳戶名稱', '試算表網址（留空會自動建立）']])
+      .setFontWeight('bold').setBackground('#f1f3f4');
+    sheet.setFrozenRows(1);
+    sheet.getRange(2, 1, 1, 2).setValues([['我', main.getUrl()]]);
+    sheet.setColumnWidth(1, 140);
+    sheet.setColumnWidth(2, 460);
+  }
+  var n = sheet.getLastRow() - 1;
+  var values = n > 0 ? sheet.getRange(2, 1, n, 2).getValues() : [];
+  var seen = {};
+  var out = [];
+  values.forEach(function (r, i) {
+    var name = String(r[0]).trim();
+    if (!name || seen[name]) return;
+    seen[name] = true;
+    out.push({ name: name, url: String(r[1]).trim(), row: i + 2 });
+  });
+  if (!out.length) throw new Error('「' + ACCOUNT_SHEET + '」裡沒有任何帳戶，請至少填一個帳戶名稱');
+  return out;
+}
+
+/** 沒指定帳戶就用第一個；指定了但找不到就報錯，不要默默存錯地方。 */
+function resolveAccount_(name) {
+  var accounts = listAccounts_();
+  name = String(name || '').trim();
+  if (!name) return accounts[0].name;
+  if (!accounts.some(function (a) { return a.name === name; })) {
+    throw new Error('找不到帳戶「' + name + '」，可能已從「' + ACCOUNT_SHEET + '」刪除，請重新選擇');
+  }
+  return name;
+}
+
+/** 打開帳戶的試算表；網址空白就建立一份新的，並把網址寫回「帳戶設定」。 */
+function getAccountSpreadsheet_(name) {
+  var acc = listAccounts_().filter(function (a) { return a.name === name; })[0];
+  if (!acc) throw new Error('找不到帳戶「' + name + '」');
+  if (!acc.url) {
+    var created = SpreadsheetApp.create('發票 - ' + acc.name);
+    getSpreadsheet_().getSheetByName(ACCOUNT_SHEET).getRange(acc.row, 2).setValue(created.getUrl());
+    return created;
+  }
+  try {
+    return SpreadsheetApp.openByUrl(acc.url);
+  } catch (err) {
+    throw new Error('打不開帳戶「' + acc.name + '」的試算表，請檢查「' + ACCOUNT_SHEET + '」裡的網址');
+  }
+}
+
 /** 取得 YYYY-MM 工作表，沒有就建一個（含標題列），並依月份排好位置。 */
-function getMonthSheet_(month) {
-  var ss = getSpreadsheet_();
+function getMonthSheet_(month, ss) {
   var sheet = ss.getSheetByName(month);
   if (sheet) { fixLayout_(sheet); return sheet; }
 
@@ -353,11 +442,11 @@ function fixLayout_(sheet) {
   if (rows.length) sheet.getRange(2, 1, rows.length, HEADERS.length).setValues(rows);
 }
 
-function savePhoto_(dataUrl, month, inv) {
+function savePhoto_(dataUrl, account, month, inv) {
   var m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(dataUrl);
   if (!m) throw new Error('照片格式不對');
   var root = getFolder_(CONFIG.PHOTO_FOLDER, DriveApp.getRootFolder());
-  var folder = getFolder_(month, root);
+  var folder = getFolder_(month, getFolder_(account, root));
   var name = [inv.date, inv.sellerName || inv.docType || '單據', inv.total].join('_').replace(/[\\/:*?"<>|]/g, '') + '.jpg';
   var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], name);
   return folder.createFile(blob).getUrl();
@@ -402,6 +491,7 @@ function clean_(inv) {
 
   var out = {
     date: str(inv.date, 10),
+    account: str(inv.account, 20),
     number: str(inv.number, 10).toUpperCase(),
     sellerId: str(inv.sellerId, 8),
     sellerName: str(inv.sellerName, 100),
