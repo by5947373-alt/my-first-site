@@ -188,7 +188,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
 
   // ---------- 作品 ----------
   const cone = additive(`float f=pow(abs(normalize(vN).z),2.2); a=f*pow(vUv.y,1.7)*(.75+.5*ns(vW.xy*1.4+uT*.06));`);
-  cone.uniforms.uC.value.setRGB(1, .72, .42); cone.uniforms.uI.value = .085;
+  cone.uniforms.uC.value.setRGB(1, .72, .42); cone.uniforms.uI.value = .15; cone.side = THREE.FrontSide; // 只畫外側，走進光錐時才不會蒙上灰霧
   const loader = new THREE.TextureLoader(), waiting = [];
   const contain = (r) => (r > .95 ? [Math.min(4.3, 2.9 * r), Math.min(4.3, 2.9 * r) / r] : [3.45 * r, 3.45]);
 
@@ -250,6 +250,8 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
       transparent: true, depthWrite: false, color: new THREE.Color(1.25, 1.12, .95) }));
     sign.applyMatrix4(s.base.clone().multiply(new THREE.Matrix4().makeTranslation(0, y, .08))); group.add(sign);
     fades.push({ m: sign.material, on: (q) => q === i });
+    // 隔著巨書正對這道門時，門楣會與主標題疊字，先隱去
+    if (wide) { const inv = s.base.clone().invert(), q = V(0, 0, 0); ticks.push((t, cam) => { if (!cam) return; q.copy(cam).applyMatrix4(inv); if (q.z > CROSS) sign.material.opacity *= THREE.MathUtils.smoothstep(Math.abs(q.x) / (q.z - CROSS), .35, .8); }); }
     addLight(s, { p: V(0, y - .2, 1.6), c: mul(LAMP, 2.6), r: 5 });
     for (const side of [-1, 1]) candles(s, side * (DOOR.h + 1), .75, 1.1);
   }
