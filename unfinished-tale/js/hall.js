@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { Geo, lit } from './geo.js';
 import * as paint from './paint.js';
+import { label } from './data.js';
 
 export const HALF = 6.5;            // 中殿半寬
 const SPRING = 7.2, APEX = 11.4;    // 牆頂、拱尖
@@ -93,7 +94,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   const add = (len, tint, extra) => { const s = { z0: z, z1: z - len, tint: new THREE.Color(tint), lights: [], g: {}, ...extra }; for (const k in mats) { s.g[k] = new Geo(); if (k === 'wall') s.g[k].uvs = .25; } segs.push(s); z -= len + WALL; return s; };
   add(23, '#2b4a78', { kind: 'prologue', name: '序章', bays: [{ z: 2 }, { z: -7 }] });
   for (const ch of data.chapters) {
-    const list = ch.works.length ? ch.works : [null];
+    const list = ch.works;
     const pairs = list.length > 3, bays = [];
     // 三件以內：作品與花窗左右相對；更多時兩側皆掛作品，每兩組之間留一扇花窗
     if (!pairs) list.forEach((w, i) => bays.push({ items: [{ w, side: i % 2 ? 1 : -1 }], windows: [i % 2 ? -1 : 1] }));
@@ -179,9 +180,9 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   const contain = (r) => (r > .95 ? [Math.min(4.3, 2.9 * r), Math.min(4.3, 2.9 * r) / r] : [3.45 * r, 3.45]);
 
   function hang(s, item, bay) {
-    const { w, side } = item, M = wallMatrix(side, bay.z), root = new THREE.Group();
+    const { side } = item, w = item.w.blank ? null : item.w, M = wallMatrix(side, bay.z), root = new THREE.Group();
     root.applyMatrix4(M); group.add(root);
-    const work = w || { id: `blank-${s.chapter.no}`, title: '尚未寫下的一頁', description: '本章的故事仍在書寫中。', blank: true };
+    const work = item.w, page = `${s.chapter.name}　${String(work.no).padStart(2, '0')}`;
     const entry = { work, chapter: s.chapter, seg: s, side, z: bay.z, root, matrix: M, awake: 0 };
     const place = (tex, ratio) => {
       const [W, H] = contain(ratio), cy = 2.5;
@@ -214,10 +215,10 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
       s.lights.push({ p: wp, d: wt.sub(wp).normalize(), k0: .965, k1: .87, c: mul(LAMP, w ? 8.5 : 4), r: 11 });
       s.lights.push({ p: V(.4, 2, 1.5).applyMatrix4(M), c: mul(LAMP, w ? .35 : .15), r: 5 });
     };
-    if (!w) place(paint.emptyPage(s.chapter.name), .75);
+    if (!w) place(paint.emptyPage(page), .75);
     else waiting.push(loader.loadAsync(w.image).then((tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; place(tex, tex.image.width / tex.image.height);
-    }).catch(() => { work.missing = true; place(paint.emptyPage(s.chapter.name), .75); }));
+    }).catch(() => { work.missing = true; place(paint.emptyPage(page), .75); }));
     if (w) works.push(entry);
     s.entries = [...(s.entries || []), entry];
   }
@@ -380,7 +381,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     group.add(glassGeo.mesh(glass, []), poolGeo.mesh(pool, []), beamGeo.mesh(beam, []));
     // 動線：序章 → 各章作品 → 終章
     stops.push({ kind: 'prologue', name: '序章', seg: 0 });
-    segs.forEach((s, i) => { for (const e of s.entries || []) stops.push({ kind: 'work', entry: e, seg: i, name: e.work.title }); });
+    segs.forEach((s, i) => { for (const e of s.entries || []) stops.push({ kind: 'work', entry: e, seg: i, name: label(e.work) }); });
     stops.push({ kind: 'epilogue', name: '終章', seg: segs.length - 1 });
   };
 

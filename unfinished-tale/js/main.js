@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import data from '../works.js';
+import data from './data.js';
 import { buildHall, constrain, segmentAt } from './hall.js';
 import { setupXR } from './xr.js';
 
@@ -24,7 +24,7 @@ if (renderer) start();
 function flat() {
   document.documentElement.classList.add('flat'); body.classList.remove('loading');
   const m = el('main'); m.append(el('h2', `《${data.title}》${data.subtitle}`), el('p', '你的瀏覽器無法顯示 3D 展廳，以下是平面版。'));
-  for (const c of data.chapters) for (const w of c.works) { const i = el('img'); i.src = w.image; i.alt = w.title; m.append(i, el('h3', `${c.name}｜${w.title}`)); paras(m, w.description); }
+  for (const c of data.chapters) for (const w of c.works.filter((q) => !q.blank)) { const i = el('img'); i.src = w.image; i.alt = w.title; m.append(i, el('h3', `${c.name}｜${w.title}`)); paras(m, w.description); }
   body.append(m);
 }
 

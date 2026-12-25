@@ -1,7 +1,8 @@
 // 《未竟之書》展覽資料。展廳的牆面小卡與點選後的說明都讀同一份文字，只需在這裡修改。
-// 新增作品：圖片放進 assets/works/，並在所屬章節的 works 加一筆；展廳長度與動線會自動延伸。
+// 新增作品：圖片放進 assets/works/，並在 works 加一筆。
+//   no 作品編號，同檔名前的 01、02…；依編號排序，每 perChapter 幅為一章（01–04 第一章、05–08 第二章…）
 //   title 作品名稱　source 取材來源（可省略）　image 圖片路徑　description 創作說明（可用 \n 分段）
-//   draft: true 會在說明下方標示「說明暫擬」，換成正式文字後請刪除。
+//   draft: true 會在說明下方標示「說明暫擬」。沒有資料的編號會掛上空框。
 export default {
   title: '未竟之書',
   subtitle: 'THE UNFINISHED TALE',
@@ -27,27 +28,23 @@ export default {
 
   // tint：該章展間的環境色（取自創作理念的色彩規劃）
   chapters: [
+    { no: '第一章', name: '慾望與渴求', tint: '#a3282a' },
+    { no: '第二章', name: '身份與枷鎖', tint: '#3f78b8' },
+    { no: '第三章', name: '謊言與幻象', tint: '#b98526' },
+    { no: '第四章', name: '犧牲與代價', tint: '#5fa3b4' },
+  ],
+
+  perChapter: 4,
+  works: [
     {
-      no: '第一章', name: '慾望與渴求', tint: '#a3282a',
-      works: [
-        {
-          id: 'match-girl', title: '窗外的幸福', source: '取材自安徒生〈賣火柴的小女孩〉',
-          image: 'assets/works/match-girl.webp',
-          description: '一扇結霜的窗，隔開了兩個世界。窗內是燭光、聖誕樹與圍坐的一家人；窗外的女孩披著落雪的舊斗篷，手裡只剩一根火柴。\n火光照亮她的臉，也讓她的倒影落進那個溫暖的房間。她看見的幸福近在眼前，卻始終隔著一層玻璃。',
-        },
-      ],
+      no: 1, id: 'match-girl', title: '窗外的幸福', source: '取材自安徒生〈賣火柴的小女孩〉',
+      image: 'assets/works/match-girl.webp',
+      description: '一扇結霜的窗，隔開了兩個世界。窗內是燭光、聖誕樹與圍坐的一家人；窗外的女孩披著落雪的舊斗篷，手裡只剩一根火柴。\n火光照亮她的臉，也讓她的倒影落進那個溫暖的房間。她看見的幸福近在眼前，卻始終隔著一層玻璃。',
     },
-    { no: '第二章', name: '身份與枷鎖', tint: '#3f78b8', works: [] },
-    { no: '第三章', name: '謊言與幻象', tint: '#b98526', works: [] },
     {
-      no: '第四章', name: '犧牲與代價', tint: '#5fa3b4',
-      works: [
-        {
-          id: 'mermaid', title: '以聲換愛', source: '取材自安徒生〈小美人魚〉',
-          image: 'assets/works/mermaid.webp',
-          description: '她用聲音換取走向愛的機會。水面上的城堡亮著光，她閉眼迎向它，唇邊只剩無聲的氣泡，魚尾一片一片剝落，化為細碎的鱗光。\n她離嚮往的世界越近，屬於自己的部分就越少。畫面停在抵達之前，留下一個問題：以自己換來的靠近，是否仍算是愛。',
-        },
-      ],
+      no: 2, id: 'mermaid', title: '以聲換愛', source: '取材自安徒生〈小美人魚〉',
+      image: 'assets/works/mermaid.webp',
+      description: '她用聲音換取走向愛的機會。水面上的城堡亮著光，她閉眼迎向它，唇邊只剩無聲的氣泡，魚尾一片一片剝落，化為細碎的鱗光。\n她離嚮往的世界越近，屬於自己的部分就越少。畫面停在抵達之前，留下一個問題：以自己換來的靠近，是否仍算是愛。',
     },
   ],
 };
