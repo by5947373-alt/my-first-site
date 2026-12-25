@@ -96,7 +96,7 @@ export function card(work, chapter, medium) {
   probe.font = `${size}px ${SERIF}`;
   const body = wrap(probe, work.description, w - pad * 2);
   const bodyH = body.reduce((s, l) => s + (l === null ? 26 : lh), 0);
-  const h = Math.ceil(pad + 48 + 92 + (work.en ? 54 : 0) + 52 + bodyH + (work.draft ? 62 : 0) + pad - 16);
+  const h = Math.ceil(pad + 48 + 92 + (work.source ? 54 : 0) + 52 + bodyH + (work.draft ? 62 : 0) + pad - 16);
   const [c, g] = canvas(w, h);
   paperGround(g, w, h, h);
   g.strokeStyle = 'rgba(70,40,20,.35)'; g.lineWidth = 2; g.strokeRect(24, 24, w - 48, h - 48);
@@ -104,7 +104,7 @@ export function card(work, chapter, medium) {
   let y = pad - 6;
   g.fillStyle = '#7a1f1c'; g.font = `32px ${SERIF}`; g.fillText(`${chapter.no}　${chapter.name}`, pad, y); y += 54;
   g.fillStyle = '#21150d'; g.font = `66px ${SERIF}`; g.fillText(work.title, pad, y); y += 92;
-  if (work.en) { g.font = `italic 40px ${LATIN}`; g.fillStyle = '#5b4330'; g.fillText(work.en, pad, y); y += 54; }
+  if (work.source) { g.font = `32px ${SERIF}`; g.fillStyle = '#5b4330'; g.fillText(work.source, pad, y); y += 54; }
   g.fillStyle = 'rgba(70,40,20,.4)'; g.fillRect(pad, y + 14, w - pad * 2, 2); y += 46;
   g.font = `${size}px ${SERIF}`; g.fillStyle = '#2b1c12';
   for (const l of body) { if (l === null) { y += 26; continue; } g.fillText(l, pad, y); y += lh; }
@@ -212,11 +212,11 @@ export function lastPage(lines) {
   return { map, write };
 }
 
-export function emptyPage() {
+export function emptyPage(name) {
   const [c, g] = canvas(600, 800);
   const q = g.createRadialGradient(300, 380, 20, 300, 400, 560); q.addColorStop(0, '#3a3225'); q.addColorStop(1, '#0c0b0c');
   g.fillStyle = q; g.fillRect(0, 0, 600, 800);
   g.textAlign = 'center'; g.fillStyle = '#c9b48a'; g.font = `40px ${SERIF}`; g.fillText('這一頁，尚未寫下', 300, 390);
-  g.font = `26px ${SERIF}`; g.fillStyle = '#8d7c5e'; g.fillText('作品圖文待匯入', 300, 446);
+  g.font = `26px ${SERIF}`; g.fillStyle = '#8d7c5e'; g.fillText(name, 300, 446);
   return texture(c);
 }

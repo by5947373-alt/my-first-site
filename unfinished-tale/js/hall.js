@@ -181,7 +181,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   function hang(s, item, bay) {
     const { w, side } = item, M = wallMatrix(side, bay.z), root = new THREE.Group();
     root.applyMatrix4(M); group.add(root);
-    const work = w || { id: `blank-${s.chapter.no}`, title: '尚未寫下的一頁', description: '本章作品的圖像與創作說明，將在匯入後出現在這裡。', blank: true };
+    const work = w || { id: `blank-${s.chapter.no}`, title: '尚未寫下的一頁', description: '本章的故事仍在書寫中。', blank: true };
     const entry = { work, chapter: s.chapter, seg: s, side, z: bay.z, root, matrix: M, awake: 0 };
     const place = (tex, ratio) => {
       const [W, H] = contain(ratio), cy = 2.5;
@@ -214,10 +214,10 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
       s.lights.push({ p: wp, d: wt.sub(wp).normalize(), k0: .965, k1: .87, c: mul(LAMP, w ? 8.5 : 4), r: 11 });
       s.lights.push({ p: V(.4, 2, 1.5).applyMatrix4(M), c: mul(LAMP, w ? .35 : .15), r: 5 });
     };
-    if (!w) place(paint.emptyPage(), .75);
+    if (!w) place(paint.emptyPage(s.chapter.name), .75);
     else waiting.push(loader.loadAsync(w.image).then((tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; place(tex, tex.image.width / tex.image.height);
-    }).catch(() => { work.missing = true; place(paint.emptyPage(), .75); }));
+    }).catch(() => { work.missing = true; place(paint.emptyPage(s.chapter.name), .75); }));
     if (w) works.push(entry);
     s.entries = [...(s.entries || []), entry];
   }

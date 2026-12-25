@@ -36,7 +36,7 @@ async function start() {
   const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
 
   // 字型就緒後才繪製說明卡與標題
-  const all = JSON.stringify(data) + '序章終章最後一頁這尚未寫下作品圖文待匯入說明暫擬的本章像與創將在後出現裡｜　';
+  const all = JSON.stringify(data) + '序章終章最後一頁這尚未寫下的說明暫擬本章故事仍在書寫中｜　';
   await Promise.race([Promise.all([document.fonts.load("40px 'Tale Serif'", all), document.fonts.load("40px 'Fell'"), document.fonts.load("italic 40px 'Fell'")]).catch(() => {}), new Promise((r) => setTimeout(r, 9000))]);
   $('bar').style.transform = 'scaleX(.3)';
   await new Promise((r) => setTimeout(r, 30));
@@ -139,7 +139,7 @@ async function start() {
   function show(e) {
     open = e;
     panel((t) => {
-      t.append(el('p', `${e.chapter.no}　${e.chapter.name}`, 'ch'), el('h2', e.work.title)); const en = el('em', e.work.en || ' '); en.lang = 'en'; t.append(en);
+      t.append(el('p', `${e.chapter.no}　${e.chapter.name}`, 'ch'), el('h2', e.work.title)); t.append(el('p', e.work.source || '', 'src'));
       paras(t, e.work.description);
       if (e.work.draft) t.append(el('p', `${data.medium}　｜　說明暫擬`, 'note')); else if (!e.work.blank) t.append(el('p', data.medium, 'note'));
       if (e.work.missing) t.append(el('p', '這幅作品的圖片沒有載入成功，請重新整理頁面。', 'note'));

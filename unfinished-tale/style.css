@@ -47,6 +47,7 @@ body:not(.loading) #load{visibility:hidden}
 .paper h3{font-size:19px;font-weight:500;color:var(--red);margin:30px 0 6px}
 .paper p{margin:0 0 1em}.paper .ch{color:var(--red);margin:0 0 6px}
 .paper em{font:italic 21px/1.4 var(--latin);color:#5b4330;display:block;padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid rgba(70,40,20,.35)}
+.paper .src{color:#5b4330;padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid rgba(70,40,20,.35)}
 .paper .note{font-size:14px;color:#6b5238;margin-top:26px}
 .paper dl{display:grid;grid-template-columns:auto 1fr;gap:8px 20px;margin:18px 0}.paper dt{color:var(--red)}.paper dd{margin:0}
 #list button{display:block;width:100%;text-align:start;padding:6px 0;border-bottom:1px solid rgba(70,40,20,.2);line-height:1.6}
