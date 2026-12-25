@@ -182,7 +182,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   function hang(s, item, bay) {
     const { side } = item, w = item.w.blank ? null : item.w, M = wallMatrix(side, bay.z), root = new THREE.Group();
     root.applyMatrix4(M); group.add(root);
-    const work = item.w, page = `${s.chapter.name}　${String(work.no).padStart(2, '0')}`;
+    const work = item.w, page = `${s.chapter.name}　${work.chapter}-${work.no}`;
     const entry = { work, chapter: s.chapter, seg: s, side, z: bay.z, root, matrix: M, awake: 0 };
     const place = (tex, ratio) => {
       const [W, H] = contain(ratio), cy = 2.5;
