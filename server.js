@@ -1,9 +1,9 @@
 // Minimal zero-dependency guestbook server: static hosting + SQLite-backed API.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { timingSafeEqual } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
@@ -116,6 +116,36 @@ async function serveWorker(res, ...segments) {
   }
 }
 
+// 《未竟之書》3D VR 展廳. Its files are listed once at startup and requests are
+// only ever looked up in that list, so a client cannot reach anything else.
+const TALE_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+};
+const TALE_DIR = join(__dirname, 'unfinished-tale');
+const taleFiles = new Map();
+if (existsSync(TALE_DIR)) {
+  for (const rel of readdirSync(TALE_DIR, { recursive: true })) {
+    const type = TALE_TYPES[extname(rel).toLowerCase()];
+    if (type) taleFiles.set(rel.split(sep).join('/'), type);
+  }
+}
+async function serveTale(res, rel) {
+  const type = taleFiles.get(rel);
+  if (!type) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Not found');
+  }
+  const data = await readFile(join(TALE_DIR, rel)).catch(() => null);
+  res.writeHead(data ? 200 : 404, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+  res.end(data);
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const path = url.pathname;
@@ -220,6 +250,17 @@ const server = createServer(async (req, res) => {
   }
   if (path === '/pos/sw.js') {
     return serveWorker(res, 'pos', 'sw.js');
+  }
+
+  // 《未竟之書》 — relative asset URLs need the trailing slash, as above.
+  if (path === '/unfinished-tale') {
+    res.writeHead(301, { Location: '/unfinished-tale/' });
+    return res.end();
+  }
+  if (path.startsWith('/unfinished-tale/')) {
+    let rel = null;
+    try { rel = decodeURIComponent(path.slice('/unfinished-tale/'.length)); } catch { /* malformed escape: 404 */ }
+    return serveTale(res, rel === '' ? 'index.html' : rel);
   }
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
