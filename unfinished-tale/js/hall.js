@@ -1,13 +1,14 @@
-// 展廳：依 works.js 的章節與作品數自動排出一條哥德式藏書中殿
+// 展廳：十字形的哥德式藏書大殿。中央大廳放巨書，四個主題各占一翼，第四翼盡頭接終章
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { Geo, lit } from './geo.js';
 import * as paint from './paint.js';
 import { label } from './data.js';
 
-export const HALF = 6.5;            // 中殿半寬
+export const HALF = 6.5;            // 翼廊半寬
+export const CROSS = 9;             // 中央大廳半寬
 const SPRING = 7.2, APEX = 11.4;    // 牆頂、拱尖
-const DOOR = { h: 2.4, s: 3.5, a: 6.1 };
+const DOOR = { h: 3.3, s: 3.6, a: 6.9 };
 const BAY = 7, WALL = 0.9;
 const WARM = [1, 0.56, 0.22], LAMP = [1, 0.83, 0.62], MOON = [0.36, 0.6, 1];
 const mul = (c, k) => c.map((q) => q * k);
@@ -30,7 +31,7 @@ function arch(h, s, a) {
   let len = 0; const U = P.map((p, i) => (i ? (len += Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1])) : 0));
   return { P, N, U };
 }
-const NAVE = arch(HALF, SPRING, APEX), PORTAL = arch(DOOR.h, DOOR.s, DOOR.a), POINT = arch(0.01, 0.01, 0.02);
+const NAVE = arch(HALF, SPRING, APEX), PORTAL = arch(DOOR.h, DOOR.s, DOOR.a), POINT = arch(0.01, 0.01, 0.02), DOME = arch(CROSS, SPRING, 13.6);
 
 // 沿輪廓的內面
 const tunnel = (g, A, z0, z1, step, c, flip = 1) => {
@@ -44,8 +45,8 @@ const rib = (g, A, o0, o1, z0, z1, c) => {
   for (const [z, s] of [[z0, Math.sign(z0 - z1)], [z1, Math.sign(z1 - z0)]])
     g.grid(NP, 2, (i, j) => ({ p: [...at(i, o0 + (o1 - o0) * j / 2), z], n: [0, 0, s], t: [j * .06, A.U[i] / 4], c }));
 };
-const gable = (g, inner, z, s, c) => g.grid(NP, 16, (i, j) => {
-  const k = j / 16, x = inner.P[i][0] * (1 - k) + NAVE.P[i][0] * k, y = inner.P[i][1] * (1 - k) + NAVE.P[i][1] * k;
+const gable = (g, inner, z, s, c, outer = NAVE) => g.grid(NP, 16, (i, j) => {
+  const k = j / 16, x = inner.P[i][0] * (1 - k) + outer.P[i][0] * k, y = inner.P[i][1] * (1 - k) + outer.P[i][1] * k;
   return { p: [x, y, z], n: [0, 0, s], t: [x / 4, y / 4], c };
 });
 
@@ -62,7 +63,7 @@ const additive = (fragment, uniforms = {}) => { const m = new THREE.ShaderMateri
   fragmentShader: `uniform float uT,uI; uniform vec3 uC; varying vec2 vUv; varying vec3 vN,vV,vW;
     float h(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
     float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
-    void main(){ float a; ${fragment} gl_FragColor=vec4(uC*uI*a,1.);
+    void main(){ float a; ${fragment} a*=smoothstep(1.,6.5,length(vV)); gl_FragColor=vec4(uC*uI*a,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
@@ -86,27 +87,41 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   };
   mats.gold.envMap = null;
 
-  const BOOK = V(0, 0, -3.4);
+  const BOOK = V(0, 0, 0);
 
   // ---------- 平面配置 ----------
+  // 每一段都用自己的局部座標建造（入口在 z=0，往 -z 延伸），再由 frame 轉到十字的對應方位
   const segs = [], stops = [];
-  let z = 8;
-  const add = (len, tint, extra) => { const s = { z0: z, z1: z - len, tint: new THREE.Color(tint), lights: [], g: {}, ...extra }; for (const k in mats) { s.g[k] = new Geo(); if (k === 'wall') s.g[k].uvs = .25; } segs.push(s); z -= len + WALL; return s; };
-  add(23, '#2b4a78', { kind: 'prologue', name: '序章', bays: [{ z: 2 }, { z: -7 }] });
-  for (const ch of data.chapters) {
-    const list = ch.works;
-    const pairs = list.length > 3, bays = [];
-    // 三件以內：作品與花窗左右相對；更多時兩側皆掛作品，每兩組之間留一扇花窗
-    if (!pairs) list.forEach((w, i) => bays.push({ items: [{ w, side: i % 2 ? 1 : -1 }], windows: [i % 2 ? -1 : 1] }));
-    else for (let i = 0; i < list.length; i += 2) {
+  const frame = (yaw, out) => new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeTranslation(0, 0, -out));
+  const setBase = (s, m) => { s.base = m; for (const k in s.g) s.g[k].base.copy(m); };
+  const addLight = (s, ...ls) => { for (const l of ls) s.lights.push({ ...l, p: l.p.clone().applyMatrix4(s.base), d: l.d && l.d.clone().transformDirection(s.base) }); };
+  const add = (yaw, out, len, tint, extra) => {
+    const s = { yaw, len, z0: 0, z1: -len, tint: new THREE.Color(tint), lights: [], g: {}, bays: [], ...extra };
+    for (const k in mats) { s.g[k] = new Geo(); if (k === 'wall') s.g[k].uvs = .25; }
+    s.frame = frame(yaw, out); setBase(s, s.frame); segs.push(s);
+    s.at = (x, y, zz) => V(x, y, zz).applyMatrix4(s.frame);
+    return s;
+  };
+  const pro = add(0, 0, 0, '#2b4a78', { kind: 'prologue', name: '序章' });
+  const YAW = [-Math.PI / 2, Math.PI, Math.PI / 2, 0]; // 自入口右手邊起順時針，第四章在正前方
+  data.chapters.forEach((ch, n) => {
+    const bays = [], list = ch.works;
+    for (let i = 0; i < list.length; i += 2) {
       bays.push({ items: [{ w: list[i], side: -1 }, ...(i + 1 < list.length ? [{ w: list[i + 1], side: 1 }] : [])], windows: i + 1 < list.length ? [] : [1] });
-      if (i % 4 === 0 && i + 2 < list.length) bays.push({ items: [], windows: [-1, 1] });
+      if (i + 2 < list.length) bays.push({ items: [], windows: [-1, 1] });
     }
-    const s = add(bays.length * BAY + 4, ch.tint, { kind: 'chapter', chapter: ch, name: `${ch.no}　${ch.name}`, bays });
-    bays.forEach((b, i) => { b.z = s.z0 - 2.4 - BAY * (i + .5); });
+    const s = add(YAW[n], CROSS + WALL, bays.length * BAY + 3, ch.tint, { kind: 'chapter', chapter: ch, name: `${ch.no}　${ch.name}`, bays });
+    bays.forEach((b, i) => { b.z = -1.6 - BAY * (i + .5); });
+  });
+  const wing = segs.at(-1), epi = add(0, CROSS + WALL * 2 + wing.len, 16, '#8a7550', { kind: 'epilogue', name: '終章' });
+
+  // 可行走範圍（世界座標的矩形）；相鄰的矩形在門洞處重疊
+  const areas = [], rect = (s, x, za, zb) => { const a = s.at(-x, 0, za), b = s.at(x, 0, zb); return [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.z, b.z), Math.max(a.z, b.z)]; };
+  areas.push([-CROSS + 1.2, CROSS - 1.2, -CROSS + 1.2, CROSS - 1.2]);
+  for (const s of segs.slice(1)) {
+    areas.push(rect(s, HALF - 1.25, -.75, s.z1 + (s === epi ? 5 : 1.3)), rect(s, DOOR.h - .5, WALL + 1.4, -.8));
+    s.zone = rect(s, HALF + .5, WALL / 2, s.z1 - WALL / 2);
   }
-  add(20, '#8a7550', { kind: 'epilogue', name: '終章', bays: [] });
-  const zEnd = segs.at(-1).z1;
 
   // ---------- 花窗、光束、書櫃 ----------
   const lancetTex = paint.lancet();
@@ -117,29 +132,27 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   const beamGeo = new Geo(), poolGeo = new Geo(), glassGeo = new Geo();
   const SLOPE = 1.35, WY = [3.05, 6.95], WW = 2.1;
 
-  function windowBay(s, side, wz, shelf = true) {
-    const M = wallMatrix(side, wz);
-    for (const g of [beamGeo, poolGeo, glassGeo]) g.m.copy(M);
+  function windowBay(s, M, L = 5.4, beams = true) {
+    for (const g of [beamGeo, poolGeo, glassGeo]) { g.m.copy(M); g.base.copy(s.base); }
     const quad = (g, a, b, c, d, n, uv) => g.grid(1, 1, (i, j) => ({ p: [a, b, c, d][j * 2 + i], n, t: uv[j * 2 + i] }));
     quad(glassGeo, [-WW / 2, WY[0], .04], [WW / 2, WY[0], .04], [-WW / 2, WY[1], .04], [WW / 2, WY[1], .04], [0, 0, 1], [[0, 0], [1, 0], [0, 1], [1, 1]]);
-    for (let k = 0; k < 6; k++) {
+    if (beams) for (let k = 0; k < 6; k++) {
       const x = (k / 5 - .5) * WW * .84, lift = WY[1] - Math.abs(x) * .9;
       quad(beamGeo, [x, WY[0], .05], [x, 0, WY[0] * SLOPE], [x, lift, .05], [x, 0, lift * SLOPE], [1, 0, 0], [[0, 0], [1, 0], [0, 1], [1, 1]]);
     }
-    quad(poolGeo, [-WW / 2, .012, WY[0] * SLOPE], [WW / 2, .012, WY[0] * SLOPE], [-WW / 2, .012, WY[1] * SLOPE], [WW / 2, .012, WY[1] * SLOPE], [0, 1, 0], [[0, 0], [1, 0], [0, 1], [1, 1]]);
+    if (beams) quad(poolGeo, [-WW / 2, .012, WY[0] * SLOPE], [WW / 2, .012, WY[0] * SLOPE], [-WW / 2, .012, WY[1] * SLOPE], [WW / 2, .012, WY[1] * SLOPE], [0, 1, 0], [[0, 0], [1, 0], [0, 1], [1, 1]]);
     const at = (x, y, zz) => V(x, y, zz).applyMatrix4(M);
     const dir = at(0, 0, 5 * SLOPE).sub(at(0, 5, 0)).normalize();
-    s.lights.push({ p: at(0, 5.6, .3), d: dir, k0: .97, k1: .86, c: mul(MOON, 26), r: 15 });
-    s.lights.push({ p: at(0, 5, 1.1), c: mul(MOON, 1.5), r: 6 });
-    s.lights.push({ p: at(0, .5, 6.4), c: mul(MOON, 1.1), r: 7 });
+    addLight(s, { p: at(0, 5.6, .3), d: dir, k0: .97, k1: .86, c: mul(MOON, beams ? 26 : 9), r: 15 });
+    addLight(s, { p: at(0, 5, 1.1), c: mul(MOON, 1.5), r: 6 });
+    addLight(s, { p: at(0, .5, 6.4), c: mul(MOON, 1.1), r: 7 });
     // 窗框與窗台
     const w = s.g.wall; w.m.copy(M);
     for (const x of [-1, 1]) w.box(x * (WW / 2 + .1), 4.5, .1, .22, 3.1, .22, [.8, .8, .85]);
     w.box(0, WY[0] - .1, .16, WW + .7, .2, .34, [.9, .9, .95]);
-    if (!shelf) return;
     // 書櫃
     const W = s.g.wood, B = s.g.book; W.m.copy(M); B.m.copy(M);
-    const L = 5.4, H = 2.62, D = .46;
+    const H = 2.62, D = .46;
     W.box(0, H / 2, .03, L, H, .04, [.35, .35, .35], 'Z');
     for (const x of [-L / 2, -L / 6, L / 6, L / 2]) W.box(x, H / 2, D / 2, .07, H, D);
     for (let r = 0; r <= 4; r++) W.box(0, .1 + r * .62, D / 2, L, .05, D);
@@ -168,9 +181,9 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     for (const [a, b, base] of spots) {
       const h = .16 + rand() * .3, r = .035 + rand() * .025; X.m.identity();
       X.cyl(x + a, base, zz + b, r * 1.1, r, h, [.5, .36, .22], 10, [1.6, .95, .45]);
-      flames.push([x + a, base + h + .055, zz + b, .8 + rand() * .5]);
+      flames.push([...V(x + a, base + h + .055, zz + b).applyMatrix4(s.base).toArray(), .8 + rand() * .5]);
     }
-    s.lights.push({ p: V(x - Math.sign(x) * .25, y + .75, zz), c: mul(WARM, 3.4 * power), r: 7.5 });
+    addLight(s, { p: V(x - Math.sign(x) * .25, y + .75, zz), c: mul(WARM, 3.4 * power), r: 7.5 });
   }
 
   // ---------- 作品 ----------
@@ -180,10 +193,11 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   const contain = (r) => (r > .95 ? [Math.min(4.3, 2.9 * r), Math.min(4.3, 2.9 * r) / r] : [3.45 * r, 3.45]);
 
   function hang(s, item, bay) {
-    const { side } = item, w = item.w.blank ? null : item.w, M = wallMatrix(side, bay.z), root = new THREE.Group();
-    root.applyMatrix4(M); group.add(root);
-    const work = item.w, page = `${s.chapter.name}　${work.chapter}-${work.no}`;
-    const entry = { work, chapter: s.chapter, seg: s, side, z: bay.z, root, matrix: M, awake: 0 };
+    const { side } = item, w = item.w.blank ? null : item.w, M = wallMatrix(side, bay.z), world = s.frame.clone().multiply(M), root = new THREE.Group();
+    root.applyMatrix4(world); group.add(root);
+    const work = item.w, page = `${s.chapter.name}　${String(work.no).padStart(2, '0')}`;
+    const entry = { work, chapter: s.chapter, seg: s, root, matrix: world, pos: V(0, 0, 0).applyMatrix4(world), awake: 0 };
+    { const e = world.elements; entry.yaw = Math.atan2(e[8], e[10]); }
     const place = (tex, ratio) => {
       const [W, H] = contain(ratio), cy = 2.5;
       Object.assign(entry, { w: W, h: H, cy });
@@ -212,8 +226,8 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
       light.position.copy(from); light.quaternion.setFromUnitVectors(V(0, -1, 0), to.clone().sub(from).normalize()); root.add(light);
       F.cyl(0, 6.98, 3.1, .13, .06, .26, [.7, .7, .7], 14); F.cyl(0, 7.2, 3.1, .012, .012, 3.4, [.4, .4, .4], 5);
       const wp = from.clone().applyMatrix4(M), wt = to.clone().applyMatrix4(M);
-      s.lights.push({ p: wp, d: wt.sub(wp).normalize(), k0: .965, k1: .87, c: mul(LAMP, w ? 8.5 : 4), r: 11 });
-      s.lights.push({ p: V(.4, 2, 1.5).applyMatrix4(M), c: mul(LAMP, w ? .35 : .15), r: 5 });
+      addLight(s, { p: wp, d: wt.sub(wp).normalize(), k0: .965, k1: .87, c: mul(LAMP, w ? 8.5 : 4), r: 11 });
+      addLight(s, { p: V(.4, 2, 1.5).applyMatrix4(M), c: mul(LAMP, w ? .35 : .15), r: 5 });
     };
     if (!w) place(paint.emptyPage(page), .75);
     else waiting.push(loader.loadAsync(w.image).then((tex) => {
@@ -223,54 +237,90 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     s.entries = [...(s.entries || []), entry];
   }
 
-  // ---------- 各段落 ----------
-  for (const s of segs) {
-    const c = [1, .97, .95], tint = s.tint.toArray();
-    tunnel(s.g.wall, NAVE, s.z0, s.z1, .45, c);
-    s.g.floor.grid(26, Math.round((s.z0 - s.z1 + WALL) / .5), (i, j) => {
-      const x = -HALF + i * .5, zz = Math.max(s.z0 - j * .5, s.z1 - WALL); return { p: [x, 0, zz], n: [0, 1, 0], t: [x / 5, zz / 5], c };
+  // ---------- 門洞 ----------
+  // 目前的 base 下，門開在 z=0、朝 +z；門後厚度 WALL
+  function doorway(s, i, label, y, wide) {
+    const c = [1, .97, .95];
+    s.g.wall.m.identity(); s.g.gold.m.identity();
+    gable(s.g.wall, PORTAL, 0, 1, c, wide ? DOME : NAVE);
+    tunnel(s.g.wall, PORTAL, 0, -WALL, .3, c);
+    rib(s.g.gold, PORTAL, -.26, -.14, .1, 0, c); rib(s.g.gold, PORTAL, -.06, .02, .07, 0, c);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.95), new THREE.MeshBasicMaterial({
+      map: paint.glyphs([{ text: label[0], y: 92, font: `58px ${paint.SERIF}`, track: '14px', color: '#d9b27a' }, { text: label[1], y: 250, font: `148px ${paint.SERIF}`, track: '18px' }], 1024, 384),
+      transparent: true, depthWrite: false, color: new THREE.Color(1.25, 1.12, .95) }));
+    sign.applyMatrix4(s.base.clone().multiply(new THREE.Matrix4().makeTranslation(0, y, .08))); group.add(sign);
+    fades.push({ m: sign.material, on: (q) => q === i });
+    addLight(s, { p: V(0, y - .2, 1.6), c: mul(LAMP, 2.6), r: 5 });
+    for (const side of [-1, 1]) candles(s, side * (DOOR.h + 1), .75, 1.1);
+  }
+
+  // ---------- 中央大廳：四面門牆、花窗與交叉拱頂 ----------
+  {
+    const s = pro, c = [1, .97, .95], N = 36;
+    const top = (q) => { const x = -Math.abs(q), P = DOME.P; let k = NV; while (k < NP / 2 - 1 && P[k + 1][0] < x) k++; const t = (x - P[k][0]) / (P[k + 1][0] - P[k][0] || 1); return P[k][1] + (P[k + 1][1] - P[k][1]) * Math.min(1, Math.max(0, t)); };
+    const slope = (q) => (top(q + .05) - top(q - .05)) / .1;
+    s.g.wall.m.identity();
+    s.g.wall.grid(N, N, (i, j) => {
+      const x = (i / N * 2 - 1) * CROSS, z = (j / N * 2 - 1) * CROSS, ax = Math.abs(x) < Math.abs(z), dx = ax ? slope(x) : 0, dz = ax ? 0 : slope(z), l = Math.hypot(dx, dz, 1);
+      return { p: [x, Math.max(top(x), top(z)), z], n: [dx / l, -1 / l, dz / l], t: [x / 4, z / 4], c };
+    });
+    // 對角拱肋與四角立柱
+    for (const e of [1, -1]) for (const [a, b, d, n] of [[-.3, .3, .3, 0], [-.3, -.3, 0, -1], [.3, .3, 0, 1]]) s.g.wall.grid(40, 1, (i, j) => {
+      const t = (i / 40 * 2 - 1) * CROSS, q = j ? b : a, w = q * .707, drop = n ? (j ? .32 : -.3) : .32;
+      return { p: [t + w, top(t) - drop, e * (t - w)], n: n ? [n * .707, 0, -n * e * .707] : [0, -1, 0], t: [t / 4, j * .1], c };
+    });
+    for (const x of [-1, 1]) for (const z of [-1, 1]) {
+      s.g.wall.cyl(x * 8.65, 0, z * 8.65, .62, .62, .7, c, 14); s.g.wall.cyl(x * 8.65, .7, z * 8.65, .4, .36, 6.3, c, 14); s.g.wall.cyl(x * 8.65, 6.9, z * 8.65, .4, .62, .4, c, 14);
+    }
+    s.g.floor.grid(38, 38, (i, j) => { const x = -9.5 + i * .5, z = -9.5 + j * .5; return { p: [x, 0, z], n: [0, 1, 0], t: [x / 5, z / 5], c }; });
+    data.chapters.forEach((ch, n) => {
+      setBase(s, frame(YAW[n], CROSS));
+      doorway(s, 0, [ch.no, ch.name], 9.95, true);
+      for (const x of [-6.35, 6.35]) windowBay(s, new THREE.Matrix4().makeTranslation(x, 0, 0), 3.4, n % 2 === 0);
+    });
+    setBase(s, s.frame);
+    const tint = s.tint.toArray();
+    addLight(s, { p: V(0, 10, 0), c: mul(tint, 12), r: 16 });
+    for (const x of [-5, 5]) for (const z of [-5, 5]) addLight(s, { p: V(x, 2.4, z), c: mul(tint, 2.6), r: 9 });
+  }
+
+  // ---------- 四翼與終章 ----------
+  segs.forEach((s, i) => {
+    if (!i) return;
+    const c = [1, .97, .95], tint = s.tint.toArray(), end = s === wing;
+    tunnel(s.g.wall, NAVE, 0, s.z1, .45, c);
+    s.g.floor.grid(26, Math.round((s.len + WALL) / .5), (a, b) => {
+      const x = -HALF + a * .5, z = Math.max(WALL - b * .5, s.z1 - (end ? 0 : WALL)), w = s.at(x, 0, z); return { p: [x, 0, z], n: [0, 1, 0], t: [w.x / 5, w.z / 5], c };
     });
     // 護牆線腳
-    for (const side of [-1, 1]) for (let q = s.z0; q > s.z1; q -= 1) {
+    for (const side of [-1, 1]) for (let q = 0; q > s.z1; q -= 1) {
       const l = Math.min(1, q - s.z1); s.g.wall.box(side * (HALF - .05), .16, q - l / 2, .12, .32, l, c, 'xXY'); s.g.wall.box(side * (HALF - .05), SPRING, q - l / 2, .16, .14, l, [.9, .9, .9], 'xXYy');
     }
     // 拱肋落在開間交界
-    const edges = s.kind === 'chapter' ? [...s.bays.map((b) => b.z + BAY / 2), s.bays.at(-1).z - BAY / 2] : [s.z0 - 3, s.z0 - 11, s.z0 - 19].filter((q) => q > s.z1 + .5);
-    edges.forEach((q, i) => {
+    const edges = s.kind === 'chapter' ? [...s.bays.map((b) => b.z + BAY / 2), s.bays.at(-1).z - BAY / 2] : [-3, -11];
+    edges.forEach((q, k) => {
+      s.g.wall.m.identity();
       rib(s.g.wall, NAVE, 0, .34, q + .3, q - .3, c); rib(s.g.wall, NAVE, .34, .46, q + .13, q - .13, c);
       for (const side of [-1, 1]) {
         s.g.wall.m.identity(); s.g.wall.box(side * (HALF - .3), .35, q, .72, .7, .86, c); s.g.wall.box(side * (HALF - .27), .74, q, .62, .09, .74, c);
-        if (s.kind !== 'chapter' || (i + (side > 0)) % 2 === 0) candles(s, side * (HALF - 1), q - .1, s.kind === 'epilogue' ? .7 : 1);
+        if (s.kind !== 'chapter' || (k + (side > 0)) % 2 === 0) candles(s, side * (HALF - 1), q - .1, s.kind === 'epilogue' ? .7 : 1);
       }
     });
     // 環境色：拱頂與地面各一組大範圍柔光
-    for (let q = s.z0 - 3; q > s.z1; q -= 6) {
-      s.lights.push({ p: V(0, 8.6, q), c: mul(tint, 5.5), r: 11 }, { p: V(0, 2.2, q), c: mul(tint, 3.4), r: 9 });
-    }
+    for (let q = -3; q > s.z1; q -= 6) addLight(s, { p: V(0, 8.6, q), c: mul(tint, 5.5), r: 11 }, { p: V(0, 2.2, q), c: mul(tint, 3.4), r: 9 });
     s.g.wall.m.identity();
-    const i = segs.indexOf(s), next = segs[i + 1];
-    if (i === 0) gable(s.g.wall, POINT, s.z0, -1, c); else gable(s.g.wall, PORTAL, s.z0, -1, c);
-    gable(s.g.wall, next ? PORTAL : POINT, s.z1, 1, c);
-    if (next) {
-      tunnel(s.g.wall, PORTAL, s.z1, s.z1 - WALL, .3, c);
-      rib(s.g.gold, PORTAL, -.26, -.14, s.z1 + .1, s.z1, c); rib(s.g.gold, PORTAL, -.06, .02, s.z1 + .07, s.z1, c);
-      // 門楣上的章名
-      const label = next.chapter ? [next.chapter.no, next.chapter.name] : ['終章', '最後一頁'];
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.95), new THREE.MeshBasicMaterial({
-        map: paint.glyphs([{ text: label[0], y: 92, font: `58px ${paint.SERIF}`, track: '14px', color: '#d9b27a' }, { text: label[1], y: 250, font: `148px ${paint.SERIF}`, track: '18px' }], 1024, 384),
-        transparent: true, depthWrite: false, color: new THREE.Color(1.25, 1.12, .95) }));
-      sign.position.set(0, 7.75, s.z1 + .06); group.add(sign); fades.push({ m: sign.material, on: (q, ez) => q === i && (i || ez < BOOK.z + 1.5) });
-      s.lights.push({ p: V(0, 7.6, s.z1 + 1.6), c: mul(LAMP, 2.6), r: 5 });
-      for (const side of [-1, 1]) candles(s, side * 3.5, s.z1 + .75, 1.1);
-    }
+    gable(s.g.wall, PORTAL, 0, -1, c);
+    if (end) { setBase(s, s.frame.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, s.z1))); doorway(s, i, ['終章', '最後一頁'], 8.35, false); setBase(s, s.frame); }
+    else gable(s.g.wall, POINT, s.z1, 1, c);
+    // 其餘三翼以一扇端窗收尾，月光照回中央
+    if (s.kind === 'chapter' && !end) windowBay(s, new THREE.Matrix4().makeTranslation(0, 0, s.z1));
     for (const b of s.bays) {
-      for (const side of b.windows || [-1, 1]) windowBay(s, side, b.z);
-      for (const it of b.items || []) hang(s, it, b);
+      for (const side of b.windows) windowBay(s, wallMatrix(side, b.z));
+      for (const it of b.items) hang(s, it, b);
     }
-  }
+  });
 
   // ---------- 序章：巨書與標題 ----------
-  const pro = segs[0];
   {
     const tilt = new THREE.Matrix4().makeRotationX(.2).setPosition(BOOK.x, .95, BOOK.z);
     const w = pro.g.wall; w.m.identity();
@@ -282,7 +332,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     const side = pro.g.wax; side.m.copy(tilt);
     for (const q of [1, -1]) side.grid(44, 4, (i, j) => { const x = (i / 44 - .5) * 4.4; return { p: [x, -.08 + (height(x) + .08) * j / 4, q * 1.5], n: [0, 0, q], t: [0, 0], c: j % 2 ? [.62, .5, .33] : [.4, .3, .18] }; });
     const lights = [{ p: V(0, 2.4, BOOK.z), c: mul([1, .74, .42], 4.6), r: 7 }, { p: V(0, 1.5, BOOK.z + .4), c: mul([1, .7, .38], .8), r: 4 }];
-    pro.lights.push(...lights, { p: V(0, 4.6, BOOK.z - 1), c: mul([1, .7, .38], 6), r: 10 });
+    addLight(pro, ...lights, { p: V(0, 4.6, BOOK.z - 1), c: mul([1, .7, .38], 6), r: 10 });
     const pages = page.mesh(lit(new THREE.MeshStandardMaterial({ map: paint.spread(data), roughness: .8 }), .04, 14), lights);
     pages.userData = { kind: 'book' }; group.add(pages); hits.push(pages);
     // 書縫湧出的光
@@ -292,12 +342,13 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     const title = new THREE.Mesh(new THREE.PlaneGeometry(6, 2.625), new THREE.MeshBasicMaterial({
       map: paint.glyphs([{ text: data.title, y: 330, font: `400px ${paint.SERIF}`, track: '34px' }, { text: data.subtitle, y: 690, font: `98px ${paint.LATIN}`, track: '30px', color: '#e9c48c' }], 2048, 896, { dissolve: true }),
       transparent: true, depthWrite: false, color: new THREE.Color(1.5, 1.32, 1.08) }));
-    title.position.set(0, 4.15, BOOK.z - .6); group.add(title); fades.push({ m: title.material, on: (q, ez) => q === 0 && ez > BOOK.z });
-    ticks.push((t) => { title.position.y = 4.15 + Math.sin(t * .5) * .05; });
+    title.position.set(0, 4.3, 0); group.add(title);
+    // 從任何一翼回望，標題都轉向觀者
+    ticks.push((t, cam) => { title.position.y = 4.3 + Math.sin(t * .5) * .05; if (cam) title.rotation.y = Math.atan2(cam.x, cam.z); });
   }
 
   // ---------- 終章：最後一頁 ----------
-  const epi = segs.at(-1), last = paint.lastPage(data.closing);
+  const zEnd = epi.at(0, 0, epi.z1).z, last = paint.lastPage(data.closing);
   {
     const zc = zEnd + 2.6, g = new Geo(); g.m.makeTranslation(0, 3.35, zc);
     g.grid(16, 24, (i, j) => { const u = i / 16 - .5, w = j / 24 - .5; return { p: [u * 3.9, w * 5.33, .35 * u * u * 2 + (w > .3 ? (w - .3) ** 2 * 6 : 0)], n: [0, 0, 1], t: [i / 16, j / 24] }; });
@@ -310,12 +361,12 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   }
 
   // ---------- 飄散的書頁 ----------
-  const span = 8 - zEnd, nLeaf = Math.round(span / 1.5) + 26, leafGeo = new THREE.PlaneGeometry(.3, .41, 6, 6);
+  const nLeaf = 110, leafGeo = new THREE.PlaneGeometry(.3, .41, 6, 6);
   { const p = leafGeo.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, p.getX(i) ** 2 * 1.6 + p.getY(i) ** 3 * .9); leafGeo.computeVertexNormals(); }
   const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshBasicMaterial({ map: paint.leaf(), side: THREE.DoubleSide }), nLeaf);
   const L = Array.from({ length: nLeaf }, (_, i) => {
     const near = i < 26, k = i / 26, k2 = .7 + rand() * .6;
-    const o = near ? { x: Math.cos(k * 15) * (.9 + k * 2.6), y: 1.6 + k * 6, z: BOOK.z - .4 + Math.sin(k * 15) * (.9 + k * 1.6) } : { x: (rand() - .5) * 9, y: 3.6 + rand() * 4.6, z: 4 - rand() * (span - 8) };
+    const o = near ? { x: Math.cos(k * 15) * (.9 + k * 2.6), y: 1.6 + k * 6, z: BOOK.z - .4 + Math.sin(k * 15) * (.9 + k * 1.6) } : (() => { const s = segs[1 + (rand() * 5 | 0)], p = s.at((rand() - .5) * 9, 3.6 + rand() * 4.6, -rand() * (s.len - 3)); return { x: p.x, y: p.y, z: p.z }; })();
     leaves.setColorAt(i, new THREE.Color().setRGB(...(near ? [.75, .58, .38] : [.16, .19, .25]).map((q) => q * k2)));
     return { ...o, a: rand() * 6, b: rand() * 6, s: .5 + rand() };
   });
@@ -337,16 +388,16 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     `q.y+=.06; float r=length(q); vec2 f=q*vec2(1.,1.)*vec2(20.,8.8); f.x+=sin(uT*6.+vS*30.)*.12*(-q.y+.1)*8.; f.y+=.12; f.x*=1.+max(0.,-f.y)*1.5;
      float body=smoothstep(1.,.35,length(f)); float halo=pow(max(0.,1.-r*2.1),3.4)*.42;
      col=vec3(1.,.62,.25)*halo*vF+mix(vec3(1.6,.62,.14),vec3(3.2,2.3,1.2),body)*body*vF; a=1.;`);
-  const dust = pointMat(`vec3 p=position; p.y=mod(p.y-uT*(.05+seed*.14),8.4); p.x+=sin(uT*.3+seed*50.)*.4; p.z=mod(p.z+uT*.03-uCam.z+13.,26.)-13.+uCam.z;
+  const dust = pointMat(`vec3 p=position; p.y=mod(p.y-uT*(.05+seed*.14),8.4); p.x+=sin(uT*.3+seed*50.)*.4; p.xz=mod(p.xz+uT*.03-uCam.xz+13.,26.)-13.+uCam.xz;
       vec4 m=viewMatrix*vec4(p,1.); vF=smoothstep(.4,1.6,-m.z)*smoothstep(15.,5.,-m.z)*(.45+.55*sin(uT*.8+seed*60.)); gl_Position=projectionMatrix*m; gl_PointSize=clamp((.012+.03*seed*seed)*uH*projectionMatrix[1][1]*.5/-m.z,1.,8.);`,
     `a=smoothstep(.5,.05,length(q))*vF*.55; col=vS>.62?vec3(1.,.68,.34):vec3(.62,.8,1.);`);
   const points = (arr, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr.flatMap((q) => q.slice(0, 3)), 3)); g.setAttribute('seed', new THREE.Float32BufferAttribute(arr.map((q) => q[3]), 1)); const p = new THREE.Points(g, mat); p.frustumCulled = false; group.add(p); };
   points(flames, fire);
-  points(Array.from({ length: 1100 }, () => [(rand() - .5) * 13, rand() * 8.4, rand() * 26, rand()]), dust);
+  points(Array.from({ length: 1900 }, () => [rand() * 26, rand() * 8.4, rand() * 26, rand()]), dust);
   ticks.push((t, cam, h) => { for (const m of [fire, dust]) { m.uniforms.uT.value = t; m.uniforms.uH.value = h; m.uniforms.uCam.value.copy(cam); } beam.uniforms.uT.value = cone.uniforms.uT.value = t; });
 
   // ---------- 地面倒影 ----------
-  const mirror = new Reflector(new THREE.PlaneGeometry(HALF * 2, span + 2), {
+  const mirror = new Reflector(new THREE.PlaneGeometry((CROSS + WALL + wing.len) * 2, -zEnd + CROSS + WALL + wing.len), {
     textureWidth: reflection, textureHeight: reflection, clipBias: .003, multisample: 0,
     shader: {
       name: 'WetStone', uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, tRough: { value: floorTex.bump } },
@@ -363,13 +414,14 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     },
   });
   mirror.material.transparent = true; mirror.material.blending = THREE.AdditiveBlending; mirror.material.depthWrite = false;
-  mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, .006, 8 - span / 2); mirror.renderOrder = -1; group.add(mirror);
+  mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, .006, (zEnd + CROSS + WALL + wing.len) / 2); mirror.renderOrder = -1; group.add(mirror);
 
   // ---------- 圖片到齊後合併與烘焙 ----------
   const ready = async (onProgress = () => {}) => {
     let done = 0; await Promise.all(waiting.map((p) => p.then(() => onProgress(++done / waiting.length))));
     for (const s of segs) {
-      const ao = (x, y) => (.45 + .55 * Math.min(1, y / 1.1 + Math.max(0, HALF - Math.abs(x)) / 1.4));
+      const inv = s.frame.clone().invert(), q = V(0, 0, 0);
+      const ao = (x, y, z) => { q.set(x, y, z).applyMatrix4(inv); const d = s === pro ? CROSS - Math.max(Math.abs(q.x), Math.abs(q.z)) : HALF - Math.abs(q.x); return .45 + .55 * Math.min(1, y / 1.1 + Math.max(0, d) / 1.4); };
       for (const k in mats) if (s.g[k].i.length) {
         const m = s.g[k].mesh(mats[k], s.lights, k === 'wall' || k === 'floor' ? ao : undefined);
         m.receiveShadow = k !== 'gold'; m.castShadow = k === 'gold' || k === 'wax' || k === 'book'; group.add(m);
@@ -390,24 +442,25 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     for (const m of glows) { m.userData.base ??= m.uniforms.uI.value; m.uniforms.uI.value = m.userData.base * (on ? .2 : 1); }
     pool.color.setRGB(.06, .1, .17).multiplyScalar(on ? .3 : 1);
   };
-  return { setVR, group, segs, stops, works, hits, ticks, fades, mirror, mats, last, zEnd, BOOK, ready };
+  return { setVR, group, segs, stops, works, hits, ticks, fades, mirror, mats, last, zEnd, areas, BOOK, ready };
 }
 
-// 角色可站立的範圍：中殿內、門洞內、避開巨書
+// 角色可站立的範圍：十字各區的矩形聯集，並避開巨書。from 為移動前位置，碰壁時沿牆滑行
+const inside = (R, x, z) => x >= R[0] && x <= R[1] && z >= R[2] && z <= R[3];
 export function constrain(hall, p, from) {
-  const pad = .75;
-  p.z = Math.min(7, Math.max(hall.zEnd + 5, p.z));
-  let limit = HALF - 1.25;
-  for (const s of hall.segs.slice(0, -1)) {
-    const a = s.z1 + pad, b = s.z1 - WALL - pad;
-    if (p.z < a && p.z > b) {
-      if (from && Math.abs(from.x) > DOOR.h - .5 && (from.z >= a || from.z <= b)) p.z = from.z >= a ? a : b;
-      else limit = DOOR.h - .5;
+  const free = (x, z) => hall.areas.some((R) => inside(R, x, z));
+  if (!free(p.x, p.z)) {
+    if (from && free(p.x, from.z)) p.z = from.z;
+    else if (from && free(from.x, p.z)) p.x = from.x;
+    else if (from && free(from.x, from.z)) { p.x = from.x; p.z = from.z; }
+    else {
+      let best = 1e9, bx = 0, bz = 0;
+      for (const R of hall.areas) { const x = Math.min(R[1], Math.max(R[0], p.x)), z = Math.min(R[3], Math.max(R[2], p.z)), d = Math.hypot(x - p.x, z - p.z); if (d < best) { best = d; bx = x; bz = z; } }
+      p.x = bx; p.z = bz;
     }
   }
-  p.x = Math.min(limit, Math.max(-limit, p.x));
   const dx = p.x - hall.BOOK.x, dz = p.z - hall.BOOK.z || 1e-3, d = Math.hypot(dx, dz);
   if (d < 3.4) { p.x = hall.BOOK.x + dx / d * 3.4; p.z = hall.BOOK.z + dz / d * 3.4; }
   return p;
 }
-export const segmentAt = (hall, z) => { const i = hall.segs.findIndex((s) => z > s.z1 - WALL / 2); return i < 0 ? hall.segs.length - 1 : i; };
+export const segmentAt = (hall, x, z) => Math.max(0, hall.segs.findIndex((s) => s.zone && inside(s.zone, x, z)));

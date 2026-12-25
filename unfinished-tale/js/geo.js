@@ -5,10 +5,10 @@ import * as THREE from 'three';
 const v = new THREE.Vector3(), n = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
 
 export class Geo {
-  constructor() { this.p = []; this.n = []; this.t = []; this.c = []; this.i = []; this.m = new THREE.Matrix4(); }
+  constructor() { this.p = []; this.n = []; this.t = []; this.c = []; this.i = []; this.m = new THREE.Matrix4(); this.base = new THREE.Matrix4(); }
 
   vert(x, y, z, nx, ny, nz, u, w, c) {
-    v.set(x, y, z).applyMatrix4(this.m); n.set(nx, ny, nz).transformDirection(this.m);
+    v.set(x, y, z).applyMatrix4(this.m).applyMatrix4(this.base); n.set(nx, ny, nz).transformDirection(this.m).transformDirection(this.base);
     this.p.push(v.x, v.y, v.z); this.n.push(n.x, n.y, n.z); this.t.push(u, w); this.c.push(c[0], c[1], c[2]);
     return this.p.length / 3 - 1;
   }

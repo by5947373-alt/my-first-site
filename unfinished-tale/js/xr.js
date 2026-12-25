@@ -17,7 +17,7 @@ export function setupXR({ renderer, scene, camera, rig, hall, me, $, enter, onEn
       const s = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
       state.session = s; enter(); me.goal = me.walk = null; camera.clearViewOffset();
       renderer.xr.enabled = true; await renderer.xr.setSession(s);
-      hall.setVR(true); rig.position.set(0, 0, 5.4); rig.rotation.set(0, 0, 0);
+      hall.setVR(true); rig.position.set(0, 0, 7.6); rig.rotation.set(0, 0, 0);
       s.addEventListener('end', () => {
         hall.setVR(false); renderer.xr.enabled = false; state.session = null; board.visible = marker.visible = false; state.reading = null;
         me.x = rig.position.x; me.z = rig.position.z; me.yaw = rig.rotation.y; me.pitch = 0; me.y = 1.62; onEnd();
@@ -59,7 +59,7 @@ export function setupXR({ renderer, scene, camera, rig, hall, me, $, enter, onEn
     if (u.kind === 'board') { board.visible = false; state.reading = null; return; }
     if (u.entry) {
       if (state.reading === u.entry) { board.visible = false; state.reading = null; return; }
-      const e = u.entry, p = tmp.set(.35, 0, 3.9).applyMatrix4(e.matrix); stand(p.x, p.z, e.side < 0 ? Math.PI / 2 : -Math.PI / 2);
+      const e = u.entry, p = tmp.set(.35, 0, 3.9).applyMatrix4(e.matrix); stand(p.x, p.z, e.yaw);
       const w = 1.15, h = w * e.cardSize[1] / e.cardSize[0]; board.material.map = e.cardMap; board.material.color.setScalar(.85); board.material.needsUpdate = true; board.scale.set(w, h, 1);
       board.position.set(e.w / 2 + .55, Math.max(1.55, h / 2 + .3), 1.9).applyMatrix4(e.matrix); headAt(); board.lookAt(head.x, board.position.y, head.z); board.visible = true; state.reading = e; return;
     }

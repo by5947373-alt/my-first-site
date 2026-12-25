@@ -79,7 +79,7 @@ async function start() {
 
   // ---------- 觀者 ----------
   const EYE = 1.62;
-  const me = { x: 0, z: 7, y: 1.9, yaw: 0, pitch: .1, goal: null, walk: null, shift: [0, 0], want: [0, 0] };
+  const me = { x: 0, z: 9.4, y: 1.9, yaw: 0, pitch: .1, goal: null, walk: null, shift: [0, 0], want: [0, 0] };
   const pose = () => { rig.position.set(me.x, 0, me.z); rig.rotation.y = me.yaw; camera.position.set(0, me.y, 0); camera.rotation.set(me.pitch, 0, 0); };
   if (portrait()) me.pitch = .06;
   let open = null, entered = false, stop = 0, seg = -1, chapterTimer;
@@ -90,12 +90,12 @@ async function start() {
     const w = e.w + .8 + (withCard ? e.cardSize[0] * 2 + .7 : 0), h = (e.h + 1.5) / (1 - side[1] / H);
     const d = Math.min(9.6, Math.max(h / 2 / tan, w / 2 / (tan * aw)));
     const p = new THREE.Vector3(withCard && portrait() ? .5 : 0, 0, d).applyMatrix4(e.matrix);
-    return { x: p.x, z: p.z, y: e.cy - (open ? .05 : .3), yaw: e.side < 0 ? Math.PI / 2 : -Math.PI / 2, pitch: 0 };
+    return { x: p.x, z: p.z, y: e.cy - (open ? .05 : .3), yaw: e.yaw, pitch: 0 };
   }
   const panelRoom = () => (!open ? [0, 0] : innerWidth <= 760 ? [0, H * .52] : [Math.min(440, W * .4), 0]);
   const viewStop = (s) => {
     if (s.kind === 'work') return viewOf(s.entry);
-    if (s.kind === 'prologue') return { x: 0, z: 6.4, y: EYE, yaw: 0, pitch: .1 };
+    if (s.kind === 'prologue') return { x: 0, z: 9.2, y: EYE, yaw: 0, pitch: .12 };
     return { x: 0, z: hall.zEnd + 10.2, y: EYE, yaw: 0, pitch: .13 };
   };
   const near = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d; };
@@ -107,10 +107,9 @@ async function start() {
   function place(v) { Object.assign(me, v); me.goal = me.walk = null; }
   let turning = false;
   function travel(v, target) {
-    const cur = segmentAt(hall, me.z);
     if (turning) return;
-    if (cur === target && target !== 0) return glide(v);
-    if (cur === target) return glide(v);
+    const far = target === 0 && Math.hypot(v.x - me.x, v.z - me.z) > 6; // 中央大廳：別從巨書中間穿過
+    if (segmentAt(hall, me.x, me.z) === target && !far) return glide(v);
     turning = true; $('turn').classList.add('go');
     setTimeout(() => place(v), calm ? 420 : 750); setTimeout(() => { $('turn').classList.remove('go'); turning = false; }, calm ? 900 : 1500);
   }
@@ -160,7 +159,7 @@ async function start() {
   // 目錄
   hall.segs.forEach((s, si) => {
     const first = hall.stops.findIndex((q) => q.seg === si), b = el('button', s.name, 'c'); b.dataset.i = s.kind === 'chapter' ? -1 : first;
-    b.onclick = () => { drawer(false); if (s.kind !== 'chapter') return go(first); shut(); stop = first; travel({ x: 0, z: s.z0 - .4, y: EYE, yaw: 0, pitch: .06 }, si); here(); };
+    b.onclick = () => { drawer(false); if (s.kind !== 'chapter') return go(first); shut(); stop = first; const p = s.at(0, 0, -.9); travel({ x: p.x, z: p.z, y: EYE, yaw: s.yaw, pitch: .08 }, si); here(); };
     $('list').append(b);
     hall.stops.forEach((q, i) => { if (q.seg !== si || q.kind !== 'work') return; const w = el('button', q.name, 'w' + (q.entry.work.blank ? ' none' : '')); w.dataset.i = i; w.onclick = () => { drawer(false); go(i); }; $('list').append(w); });
   });
@@ -264,11 +263,11 @@ async function start() {
       if (me.shift[0] > .3 || me.shift[1] > .3) camera.setViewOffset(W, H, me.shift[0], me.shift[1], W, H); else if (camera.view?.enabled) camera.clearViewOffset();
     }
     rig.updateMatrixWorld(true); camera.getWorldPosition(eye);
-    const i = segmentAt(hall, eye.z); announce(i);
+    const i = segmentAt(hall, eye.x, eye.z); announce(i);
     // 畫作在有人靠近時亮起
     let best = null, bd = 12;
     for (const s of hall.segs) for (const e of s.entries || []) {
-      const d = Math.hypot(eye.x - e.side * 6.5, eye.z - e.z), same = hall.segs[i] === s;
+      const d = Math.hypot(eye.x - e.pos.x, eye.z - e.pos.z), same = hall.segs[i] === s;
       const k = same ? 1 - THREE.MathUtils.smoothstep(d, 5, 13) : 0; e.awake += (k - e.awake) * Math.min(1, dt * 2);
       const b = e.work.blank ? .8 : .5 + .48 * e.awake; e.art.material.color.setRGB(b, b, b); const c = .42 + .4 * e.awake; e.card.material.color.setRGB(c, c * .97, c * .9);
       if (same && d < bd) { bd = d; best = e; }
@@ -281,7 +280,7 @@ async function start() {
     if (i === hall.segs.length - 1 && entered) { epiloge += dt; hall.last.write(epiloge / 6.5); }
 
     // 章名只在所屬展間內顯現
-    for (const f of hall.fades) { const on = f.on(i, eye.z) ? 1 : 0; f.k ??= on; f.k += (on - f.k) * Math.min(1, dt * 2.5); f.m.opacity = f.k; }
+    for (const f of hall.fades) { const on = f.on(i) ? 1 : 0; f.k ??= on; f.k += (on - f.k) * Math.min(1, dt * 2.5); f.m.opacity = f.k; }
     if (!vr && entered && !me.goal && !turning && !open) follow(i, best);
 
     const h = vr ? (renderer.xr.getBaseLayer?.()?.framebufferHeight || 1600) : H * scale;
