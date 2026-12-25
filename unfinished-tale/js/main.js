@@ -62,6 +62,8 @@ async function start() {
   const samples = navigator.userAgent.includes('OculusBrowser') ? 0 : touch ? 2 : 4;
   const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples }));
   const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .5, .75, .92);
+  // 燭光擦過牆面時會出現單點極亮的像素，光暈會把它抹成整片白霧，因此取樣前先限制亮度
+  { const m = bloom.materialHighPassFilter; m.fragmentShader = m.fragmentShader.replace('65504.0', '6.0'); }
   const film = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uT: { value: 0 } },
     vertexShader: 'varying vec2 u; void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; varying vec2 u; void main(){ vec3 c=texture2D(tDiffuse,u).rgb; vec2 q=u-.5; c*=1.-dot(q,q)*.85; float g=fract(sin(dot(gl_FragCoord.xy+fract(uT)*61.,vec2(12.9898,78.233)))*43758.5); c+=(g-.5)*.022; gl_FragColor=vec4(c,1.);}' });
