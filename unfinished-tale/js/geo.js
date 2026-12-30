@@ -106,22 +106,27 @@ export function bake(g, lights, ao = () => 1) {
 }
 
 // 讓標準材質吃進頂點燈光，並用主光方向保留凹凸與高光
-export function lit(material, spec = 0.3, shine = 28) {
+// 氛圍：所有材質共用的燈光倍率。uKey 燭火與投射燈、uMoon 窗光、uAmb 環境補光、uSurf 牆面與地面的底色、uFlat 粉刷程度（蓋過石紋）
+export const mood = { uKey: { value: new THREE.Color(1, 1, 1) }, uMoon: { value: new THREE.Color(1, 1, 1) }, uAmb: { value: new THREE.Color(0, 0, 0) }, uSurf: { value: new THREE.Color(1, 1, 1) }, uFlat: { value: 0 } };
+
+export function lit(material, spec = 0.3, shine = 28, surface = false) {
   material.vertexColors = true;
   material.onBeforeCompile = (s) => {
-    s.uniforms.uSpec = { value: spec };
+    s.uniforms.uSpec = { value: spec }; Object.assign(s.uniforms, mood);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 bake; attribute vec3 bakeDir; varying vec3 vBake; varying vec3 vBakeDir;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBake = bake; vBakeDir = (viewMatrix * vec4(bakeDir, 0.)).xyz;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uSpec; varying vec3 vBake; varying vec3 vBakeDir;')
+      .replace('#include <common>', '#include <common>\nuniform float uSpec,uFlat; uniform vec3 uKey,uMoon,uAmb,uSurf; varying vec3 vBake; varying vec3 vBakeDir;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        { vec3 bl = normalize(vBakeDir + vec3(1e-5));
+        { vec3 bakeL = vBake * mix(uKey, uMoon, smoothstep(-.15, .3, (vBake.b - vBake.r) / (vBake.b + vBake.r + 1e-4)));${surface ? '\n          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16), uFlat) * uSurf;' : ''}
+          totalEmissiveRadiance += diffuseColor.rgb * uAmb * (.62 + .38 * vNormal.y);
+          vec3 bl = normalize(vBakeDir + vec3(1e-5));
           float ng = max(dot(normalize(vNormal), bl), .25), nb = max(dot(normal, bl), 0.);
-          totalEmissiveRadiance += diffuseColor.rgb * vBake * mix(1., min(nb / ng, 1.8), .85);
+          totalEmissiveRadiance += diffuseColor.rgb * bakeL * mix(1., min(nb / ng, 1.8), .85);
           vec3 bh = normalize(bl + normalize(vViewPosition));
-          totalEmissiveRadiance += vBake * uSpec * pow(max(dot(normal, bh), 0.), ${shine.toFixed(1)}); }`);
+          totalEmissiveRadiance += bakeL * uSpec * pow(max(dot(normal, bh), 0.), ${shine.toFixed(1)}); }`);
   };
-  material.customProgramCacheKey = () => 'lit' + shine;
+  material.customProgramCacheKey = () => 'lit' + shine + surface;
   return material;
 }

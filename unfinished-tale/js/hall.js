@@ -8,8 +8,8 @@ import { label } from './data.js';
 export const HALF = 6.5;            // 翼廊半寬
 export const CROSS = 9;             // 中央大廳半寬
 const SPRING = 7.2, APEX = 11.4;    // 牆頂、拱尖
-const DOOR = { h: 3.3, s: 3.6, a: 6.9 };
-const BAY = 7, WALL = 0.9;
+export const DOOR = { h: 3.3, s: 3.6, a: 6.9 };
+export const WALL = 0.9; const BAY = 7;
 const WARM = [1, 0.56, 0.22], LAMP = [1, 0.83, 0.62], MOON = [0.36, 0.6, 1];
 const mul = (c, k) => c.map((q) => q * k);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -31,7 +31,7 @@ function arch(h, s, a) {
   let len = 0; const U = P.map((p, i) => (i ? (len += Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1])) : 0));
   return { P, N, U };
 }
-const NAVE = arch(HALF, SPRING, APEX), PORTAL = arch(DOOR.h, DOOR.s, DOOR.a), POINT = arch(0.01, 0.01, 0.02), DOME = arch(CROSS, SPRING, 13.6);
+const NAVE = arch(HALF, SPRING, APEX); export const PORTAL = arch(DOOR.h, DOOR.s, DOOR.a); const POINT = arch(0.01, 0.01, 0.02), DOME = arch(CROSS, SPRING, 13.6);
 
 // 沿輪廓的內面
 const tunnel = (g, A, z0, z1, step, c, flip = 1) => {
@@ -78,8 +78,8 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
   // ---------- 材質 ----------
   const wallTex = paint.stone(3, { slabs: 8, lo: 58, hi: 138, cracks: .15 }), floorTex = paint.stone(8, { slabs: 4, lo: 30, hi: 92 });
   const mats = {
-    wall: lit(new THREE.MeshStandardMaterial({ map: wallTex.map, bumpMap: wallTex.bump, bumpScale: 4, roughness: .9 }), .03, 12),
-    floor: lit(new THREE.MeshStandardMaterial({ map: floorTex.map, bumpMap: floorTex.bump, bumpScale: 2.5, roughness: .45 }), .22, 60),
+    wall: lit(new THREE.MeshStandardMaterial({ map: wallTex.map, bumpMap: wallTex.bump, bumpScale: 4, roughness: .9 }), .03, 12, true),
+    floor: lit(new THREE.MeshStandardMaterial({ map: floorTex.map, bumpMap: floorTex.bump, bumpScale: 2.5, roughness: .45 }), .22, 60, true),
     gold: lit(new THREE.MeshStandardMaterial({ color: 0x9c7c4a, map: wallTex.patina, bumpMap: wallTex.patina, bumpScale: .8, metalness: 1, roughness: .34, envMapIntensity: .8 }), .8, 30),
     wood: lit(new THREE.MeshStandardMaterial({ color: 0x4a2f1f, roughness: .6 }), .1, 24),
     book: lit(new THREE.MeshStandardMaterial({ map: paint.spines(), roughness: .6 }), .12, 24),
@@ -444,7 +444,7 @@ export function buildHall(data, scene, { reflection = 1024 } = {}) {
     for (const m of glows) { m.userData.base ??= m.uniforms.uI.value; m.uniforms.uI.value = m.userData.base * (on ? .2 : 1); }
     pool.color.setRGB(.06, .1, .17).multiplyScalar(on ? .3 : 1);
   };
-  return { setVR, group, segs, stops, works, hits, ticks, fades, mirror, mats, last, zEnd, areas, BOOK, ready };
+  return { setVR, glow: { beam, cone, pool, glass }, group, segs, stops, works, hits, ticks, fades, mirror, mats, last, zEnd, areas, BOOK, ready };
 }
 
 // 角色可站立的範圍：十字各區的矩形聯集，並避開巨書。from 為移動前位置，碰壁時沿牆滑行

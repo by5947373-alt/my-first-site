@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>未竟之書</title>
-<meta name="claude:search" content="A walkable 3D and VR art exhibition titled 未竟之書 / The Unfinished Tale, presenting surreal photographic retellings of Andersen fairy tales. Visitors walk a dark Gothic library lit by candles and moonlit windows, click artworks or wall cards to read about them, and can enter with a VR headset. Virtual gallery, online museum.">
+<meta name="claude:search" content="A walkable 3D and VR art exhibition titled 未竟之書 / The Unfinished Tale, presenting surreal photographic retellings of Andersen fairy tales in a dark Gothic library. Visitors watch an opening film, walk with joysticks or keys, listen to spoken guides and music, change the lighting mood, search the works, and take a souvenir photo of themselves beside an artwork. Virtual gallery, online museum.">
 <meta name="description" content="《未竟之書》THE UNFINISHED TALE：以安徒生童話為核心的 3D VR 互動展覽廳。">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#05070c">
@@ -15,24 +15,65 @@
 <canvas id="stage" aria-label="3D 展覽廳，可用滑鼠、觸控或鍵盤漫遊"></canvas>
 
 <section id="cover">
+  <video id="intro" muted loop playsinline preload="auto" poster="assets/media/intro.jpg" src="assets/media/intro.mp4" aria-label="展廳開場短片"></video>
   <h1>未竟之書<small lang="en">THE UNFINISHED TALE</small></h1>
   <p id="tagline"></p>
+  <p id="count"></p>
   <div id="load"><i id="bar"></i></div>
-  <div class="row"><button id="enter" class="main" disabled>展廳準備中</button><button id="vr" hidden>以 VR 進入</button></div>
-  <p id="how"></p>
+  <div class="row"><button id="enter" class="main" disabled>展廳準備中</button><button id="vr" hidden>以 VR 進入</button><button id="film0">觀看形象影片</button><a class="booklet" hidden>下載專書</a></div>
+  <div id="reel"><button id="iPlay">暫停</button><button id="iSound">開啟聲音</button><input id="iSeek" type="range" min="0" max="100" step="any" value="0" aria-label="短片進度"><span id="iTime"></span></div>
 </section>
 
 <div id="chapter" aria-live="polite"></div>
 
+<header id="top" hidden>
+  <button id="brand" title="返回中央大廳">未竟之書</button>
+  <button id="more" aria-expanded="false" aria-controls="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>功能</span></button>
+  <div id="tools">
+    <button id="tFilm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM10 9l5 3-5 3z"/></svg><span>形象影片</span></button>
+    <a class="booklet" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6l2 2 2-2h6v14h-6l-2 2-2-2H4zM12 7v14"/></svg><span>展覽專書</span></a>
+    <button id="tMe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-5 3.5-7 8-7s8 2 8 7"/></svg><span>我的人物</span></button>
+    <button id="tMood" aria-expanded="false" aria-controls="moods"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg><span>氛圍</span></button>
+    <button id="tVoice" aria-expanded="false" aria-controls="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13v-1a8 8 0 0 1 16 0v1M4 13h3v6H5a1 1 0 0 1-1-1zM20 13h-3v6h2a1 1 0 0 0 1-1z"/></svg><span>語音導覽</span></button>
+    <button id="tMusic" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg><span>音樂</span></button>
+    <button id="tLook" aria-expanded="false" aria-controls="looks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg><span>視角</span></button>
+    <button id="vr2" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v9h-6l-3-3-3 3H3z"/></svg><span>進入 VR</span></button>
+    <button id="tFull"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span>全螢幕</span></button>
+    <button id="help"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 16.6v.1"/></svg><span>操作說明</span></button>
+  </div>
+</header>
+
+<section id="moods" class="pop" aria-label="展廳氛圍" hidden><button class="close" aria-label="關閉氛圍"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><h2>展廳氛圍</h2><p id="moodWhere"></p><div id="moodList"></div><button id="moodAll" class="line">套用到全館</button><p id="moodNote" role="status"></p></section>
+<section id="voice" class="pop" aria-label="語音導覽" hidden><button class="close" aria-label="關閉語音導覽"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><h2>語音導覽</h2><label class="pick">選擇段落<select id="vPick"></select></label><div class="duo"><button id="vPlay" class="solid">播放解說</button><button id="vStop" class="line">停止</button></div><div class="meter"><i id="vBar"></i></div><p id="vState" role="status"></p><label class="pick">聲音來源<select id="vFrom"><option value="record">導覽錄音</option><option value="device">裝置朗讀</option></select></label><p id="vText"></p></section>
+<section id="looks" class="pop" aria-label="視角" hidden><button class="close" aria-label="關閉視角"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><h2 id="lookName">視角</h2><div id="lookList"></div></section>
+
+<div id="movePad" class="stick" tabindex="0" role="group" aria-label="行走搖桿，可用方向鍵操作" hidden><i></i><span>行走</span></div>
+<div id="lookPad" class="stick" tabindex="0" role="group" aria-label="環視搖桿，可用方向鍵操作" hidden><i></i><span>環視</span></div>
+
+<div id="focus" hidden><button id="fRead">創作說明</button><button id="fVoice">聽解說</button><button id="fPhoto">合照</button></div>
 <nav id="dock" aria-label="展覽導覽" hidden>
   <button id="prev" aria-label="上一站"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
   <button id="index" aria-expanded="false" aria-controls="contents"><span id="here">序章</span><small>目錄</small></button>
   <button id="next" aria-label="下一站"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></button>
 </nav>
-<div id="tools" hidden><button id="vr2" hidden>進入 VR</button><button id="help">操作說明</button></div>
 
-<aside id="contents" class="paper" aria-label="目錄" inert><button class="close" aria-label="關閉目錄"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button><h2>目錄</h2><div id="list"></div></aside>
-<aside id="page" class="paper" aria-label="創作說明" inert><button class="close" aria-label="關閉說明"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div id="text" tabindex="-1"></div></aside>
+<aside id="contents" class="paper" aria-label="目錄" inert><button class="close" aria-label="關閉目錄"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><h2>主題與作品</h2><input id="find" type="search" placeholder="搜尋作品、主題或童話" aria-label="搜尋作品、主題或童話" autocomplete="off"><div id="list"></div><p id="none" hidden>找不到符合的作品或主題。</p></aside>
+<aside id="page" class="paper" aria-label="創作說明" inert><button class="close" aria-label="關閉說明"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div id="text" tabindex="-1"></div></aside>
+
+<dialog id="cinema" aria-label="形象影片"><video id="cVideo" playsinline preload="none" poster="assets/media/tour.jpg" src="assets/media/tour.mp4"></video>
+  <div class="deck"><button id="cPlay">播放</button><button id="cSound">靜音</button><input id="cSeek" type="range" min="0" max="100" step="any" value="0" aria-label="影片進度"><span id="cTime"></span><button id="cAgain">重播</button><button id="cSkip" class="solid">略過，看作品</button></div></dialog>
+
+<dialog id="chapterCard" class="sheet" aria-labelledby="ccName"><button class="close" aria-label="關閉主題簡介"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><img id="ccImage" alt=""><div id="ccBody"><p id="ccNo" class="ch"></p><h2 id="ccName"></h2><p id="ccText"></p><p id="ccDraft" class="note"></p><div id="ccWorks"></div><div class="duo"><button id="ccGo" class="solid"></button><button id="ccVoice" class="line">聽主題導言</button></div><div class="duo"><button id="ccPrev" class="line">上一個主題</button><button id="ccNext" class="line">下一個主題</button></div></div></dialog>
+
+<dialog id="zoom" aria-label="放大欣賞"><button class="close" aria-label="關閉放大欣賞"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div id="zBox"><img id="zImage" alt=""></div><p id="zNote">點一下圖片放大，再點一次還原</p></dialog>
+
+<dialog id="studio" class="sheet" aria-labelledby="sTitle" data-mode="edit"><button class="close" aria-label="關閉我的人物"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><h2 id="sTitle">我的人物</h2>
+  <div class="m-edit"><canvas id="sView" width="960" height="720" aria-label="預覽"></canvas><p id="sNote" role="status"></p>
+    <div class="duo"><label class="solid file">選擇照片<input id="sFile" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="sShoot" class="solid" hidden>拍下合照</button><button id="sFlip" class="line" hidden>左右換位</button><button id="sWalk" class="solid">以我的人物逛展</button><button id="sFirst" class="line" hidden>改回第一人稱</button></div>
+    <div id="sEdit" hidden><div class="duo"><button id="sAuto" class="line">自動去背</button><button id="sTraceOn" class="line">手動圈選</button><button id="sBack" class="line">還原照片</button><button id="sDrop" class="line">移除人物</button></div>
+      <label>大小<input id="sSize" type="range" min="0.6" max="1.4" step="0.01" value="1"></label><label>左右<input id="sX" type="range" min="-1" max="1" step="0.01" value="0"></label><label>上下<input id="sY" type="range" min="-1" max="1" step="0.01" value="0"></label></div></div>
+  <div class="m-trace"><p>沿著人物輪廓拖曳或點選，頭尾會自動相連。</p><canvas id="sTrace"></canvas><div class="duo"><button id="tDone" class="solid">套用</button><button id="tUndo" class="line">復原</button><button id="tClear" class="line">清除</button><button id="tBack" class="line">取消</button></div></div>
+  <div class="m-done"><img id="sPhoto" alt="你與作品的合照"><p id="sHow">長按照片（電腦按右鍵）也可以儲存影像。</p><div class="duo"><button id="sSave" class="solid">儲存照片</button><button id="sAgain" class="line">重新拍攝</button></div></div></dialog>
 <div id="turn" aria-hidden="true"><i></i></div>
 
 <noscript>這個展覽需要啟用 JavaScript 才能觀看。</noscript>

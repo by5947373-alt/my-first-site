@@ -7,6 +7,10 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import data from './data.js';
 import { buildHall, constrain, segmentAt } from './hall.js';
 import { setupXR } from './xr.js';
+import { furnish, moods } from './stage.js';
+import { sound, script } from './audio.js';
+import { studio } from './studio.js';
+import { controls, lobby } from './ui.js';
 
 const $ = (id) => document.getElementById(id), body = document.body, canvas = $('stage');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, touch = matchMedia('(pointer:coarse)').matches;
@@ -14,7 +18,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const paras = (box, text) => text.split('\n').forEach((t) => box.append(el('p', t)));
 
 $('tagline').textContent = data.tagline;
-$('how').textContent = touch ? '單指拖曳環顧四周，點地面走過去，點作品或小卡閱讀創作說明' : '拖曳環顧四周，W A S D 或點地面行走，點作品或小卡閱讀創作說明';
+const audio = sound(), { cinema, leave } = lobby(audio);
 
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { flat(); }
@@ -36,13 +40,14 @@ async function start() {
   const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
 
   // 字型就緒後才繪製說明卡與標題
-  const all = JSON.stringify(data) + '序章終章最後一頁這尚未寫下的說明暫擬本章故事仍在書寫中｜　';
+  const all = JSON.stringify(data) + '序章終章最後一頁這尚未寫下的說明暫擬本章故事仍在書寫中｜　件作品點選海報看簡介形象影片';
   await Promise.race([Promise.all([document.fonts.load("40px 'Tale Serif'", all), document.fonts.load("40px 'Fell'"), document.fonts.load("italic 40px 'Fell'")]).catch(() => {}), new Promise((r) => setTimeout(r, 9000))]);
   $('bar').style.transform = 'scaleX(.3)';
   await new Promise((r) => setTimeout(r, 30));
 
   const hall = buildHall(data, scene, { reflection: touch ? 512 : 1024 });
   await hall.ready((k) => { $('bar').style.transform = `scaleX(${.3 + k * .6})`; });
+  const stage = await furnish(hall, data), mood = moods(hall, scene, renderer);
 
   // 金屬需要可反射的環境：一間只有燭光與月光的小房間
   { const env = new THREE.Scene(); env.background = new THREE.Color(0x05070c);
@@ -69,7 +74,7 @@ async function start() {
     fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; varying vec2 u; void main(){ vec3 c=texture2D(tDiffuse,u).rgb; vec2 q=u-.5; c*=1.-dot(q,q)*.85; float g=fract(sin(dot(gl_FragCoord.xy+fract(uT)*61.,vec2(12.9898,78.233)))*43758.5); c+=(g-.5)*.022; gl_FragColor=vec4(c,1.);}' });
   composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(new OutputPass()); composer.addPass(film);
 
-  let W = 1, H = 1, scale = Math.min(devicePixelRatio, touch ? 1.5 : 1.75);
+  let busy = false, W = 1, H = 1, scale = Math.min(devicePixelRatio, touch ? 1.5 : 1.75);
   const portrait = () => W / H < .8;
   function resize() {
     if (renderer.xr.isPresenting) return;
@@ -84,7 +89,7 @@ async function start() {
   const me = { x: 0, z: 9.4, y: 1.9, yaw: 0, pitch: .1, goal: null, walk: null, shift: [0, 0], want: [0, 0] };
   const pose = () => { rig.position.set(me.x, 0, me.z); rig.rotation.y = me.yaw; camera.position.set(0, me.y, 0); camera.rotation.set(me.pitch, 0, 0); };
   if (portrait()) me.pitch = .06;
-  let open = null, entered = false, stop = 0, seg = -1, chapterTimer;
+  const landing = location.hash; let open = null, entered = false, stop = 0, seg = -1, chapterTimer;
 
   // 站在作品前，讓畫作與小卡同時入鏡
   function viewOf(e) {
@@ -116,7 +121,7 @@ async function start() {
     setTimeout(() => place(v), calm ? 420 : 750); setTimeout(() => { $('turn').classList.remove('go'); turning = false; }, calm ? 900 : 1500);
   }
   function go(i, keep) {
-    if (turning) return;
+    if (turning) return; audio.stop();
     stop = (i + hall.stops.length) % hall.stops.length; const s = hall.stops[stop];
     if (open && s.kind === 'work' && keep) { show(s.entry); travel(viewOf(s.entry), s.seg); }
     else { shut(); travel(viewStop(s), s.seg); }
@@ -125,7 +130,20 @@ async function start() {
   function here() {
     const s = hall.stops[stop]; $('here').textContent = s.name;
     document.querySelectorAll('#list button').forEach((b) => (+b.dataset.i === stop ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));
+    if (entered) mark(s);
   }
+
+  // 網址捷徑：#work-05、#chapter-2、#book、#finale 可直接分享
+  const slug = (s) => (s.kind === 'work' ? `work-${String(s.entry.work.no).padStart(2, '0')}` : s.kind === 'epilogue' ? 'finale' : 'book');
+  let marked = '';
+  function mark(s) { if (location.hash === '#debug') return; marked = typeof s === 'string' ? s : slug(s); try { history.replaceState(null, '', '#' + marked); } catch {} }
+  function toChapter(n) { const i = n + 1, s = hall.segs[i], p = s.at(0, 0, -.9); shut(); stop = hall.stops.findIndex((q) => q.seg === i); travel({ x: p.x, z: p.z, y: EYE, yaw: s.yaw, pitch: .08 }, i); here(); mark(`chapter-${i}`); }
+  const toWork = (w) => { const i = hall.stops.findIndex((q) => q.entry?.work === w); if (i >= 0) go(i); };
+  function jump(h) {
+    const c = /^#chapter-(\d)$/.exec(h); if (c && data.chapters[c[1] - 1]) { toChapter(c[1] - 1); return true; }
+    const i = hall.stops.findIndex((q) => '#' + slug(q) === h); if (i >= 0) go(i); return i >= 0;
+  }
+  addEventListener('hashchange', () => { if (entered && location.hash !== '#' + marked) jump(location.hash); });
 
   // 自由行走時，導覽列跟著目前位置
   function follow(i, e) {
@@ -142,28 +160,49 @@ async function start() {
     panel((t) => {
       t.append(el('p', `${e.chapter.no}　${e.chapter.name}`, 'ch'), el('h2', e.work.title)); t.append(el('p', e.work.source || '', 'src'));
       paras(t, e.work.description);
+      if (!e.work.blank) {
+        const v = el('button', '聽解說', 'solid'), p = el('button', '與作品合照', 'line'), z = el('button', '放大欣賞', 'line'), a = el('div', '', 'acts');
+        v.dataset.voice = e.work.id; v.dataset.idle = '聽解說'; v.onclick = () => audio.play(e.work.id); p.onclick = () => figure.open(e); z.onclick = () => ui.zoom(e.work); a.append(v, p, z); t.append(a);
+      }
       if (e.work.draft) t.append(el('p', `${data.medium}　｜　說明暫擬`, 'note')); else if (!e.work.blank) t.append(el('p', data.medium, 'note'));
       if (e.work.missing) t.append(el('p', '這幅作品的圖片沒有載入成功，請重新整理頁面。', 'note'));
+      const n = el('div', '', 'turns'), l = el('button', '‹ 上一件'), q = el('button', '下一件 ›'); l.onclick = () => near2(-1); q.onclick = () => near2(1); n.append(l, q); t.append(n);
     });
   }
+  const near2 = (d) => { const L = hall.stops.map((q, i) => i).filter((i) => hall.stops[i].kind === 'work'), k = L.indexOf(stop); go(L[(k + d + L.length) % L.length], true); };
   function shut(back) {
     if (!$('page').classList.contains('on')) return;
-    const was = open; open = null; $('page').classList.remove('on'); body.classList.remove('reading'); $('page').inert = true;
+    const was = open; open = null; audio.stop(); $('page').classList.remove('on'); body.classList.remove('reading'); $('page').inert = true;
     if (back && was && was !== true) glide(viewOf(was), .9); canvas.focus?.();
   }
   const about = () => { open = true; panel((t) => { t.append(el('h2', `《${data.title}》`)); const e = el('em', data.subtitle); e.lang = 'en'; t.append(e); if (data.artist) t.append(el('p', data.artist, 'ch')); for (const c of data.concept) { t.append(el('h3', c.heading)); paras(t, c.text); } }); };
   const help = () => { open = true; panel((t) => {
     t.append(el('h2', '操作說明'), el('em', 'How to wander')); const dl = el('dl');
-    for (const [a, b] of [['環顧', touch ? '單指拖曳畫面' : '按住滑鼠拖曳'], ['行走', touch ? '點地面走過去' : '點地面，或用 W A S D 與方向鍵'], ['看作品', '點畫作或右下方的小卡，開啟創作說明'], ['換一站', '用下方箭頭，或從目錄直接翻到想看的章節'], ['VR', '以 VR 頭戴裝置的瀏覽器開啟本頁，選「進入 VR」。扣扳機指向地面可移動、指向作品可閱讀，右搖桿轉身']]) dl.append(el('dt', a), el('dd', b));
+    for (const [a, b] of [
+      ['行走', touch ? '推左邊的「行走」搖桿，或點地面走過去' : 'W A S D、左邊的「行走」搖桿，或點地面走過去'],
+      ['環視', touch ? '單指拖曳畫面，或推右邊的「環視」搖桿' : '按住滑鼠拖曳、方向鍵，或右邊的「環視」搖桿'],
+      ['進出展區', '走近玻璃門會自動打開，離開後自動關上。點門邊的海報可先看主題簡介'],
+      ['看作品', '點畫作或右下方的小卡，開啟創作說明，也可以聽解說、放大欣賞、拍合照'],
+      ['找作品', '從下方目錄搜尋作品、主題或童話名稱，箭頭可前往上一站、下一站'],
+      ['視角', '直接轉向左牆、右牆、端窗或各展區入口'],
+      ['我的人物', '選一張單人照，自動去背後就能以自己的身影逛展，並與作品合照。照片只在你的裝置上處理，不會上傳，重新整理後即清除'],
+      ['氛圍', '六種燈光，每個空間可以不同，也能套用到全館'],
+      ['語音導覽', '每件作品與主題都有解說，播放時音樂會自動變小。也可改用裝置朗讀'],
+      ['形象影片', '點大廳的銀幕或上方按鈕播放，隨時可以略過'],
+      ['VR', '用 VR 頭戴裝置的瀏覽器開啟本頁，選「進入 VR」。扣扳機指向地面可移動，指向作品可閱讀並聽解說；左搖桿行走，右搖桿轉身']]) dl.append(el('dt', a), el('dd', b));
     t.append(dl); }); };
-  function drawer(on) { $('contents').classList.toggle('on', on); $('contents').inert = !on; $('index').setAttribute('aria-expanded', on); if (on) $('contents').querySelector('.close').focus(); }
+  function drawer(on) { $('contents').classList.toggle('on', on); $('contents').inert = !on; $('index').setAttribute('aria-expanded', on); if (on) { ui.pop(); if (!touch) $('find').focus(); else $('contents').querySelector('.close').focus(); } }
 
   // 目錄
   hall.segs.forEach((s, si) => {
-    const first = hall.stops.findIndex((q) => q.seg === si), b = el('button', s.name, 'c'); b.dataset.i = s.kind === 'chapter' ? -1 : first;
-    b.onclick = () => { drawer(false); if (s.kind !== 'chapter') return go(first); shut(); stop = first; const p = s.at(0, 0, -.9); travel({ x: p.x, z: p.z, y: EYE, yaw: s.yaw, pitch: .08 }, si); here(); };
+    const first = hall.stops.findIndex((q) => q.seg === si), b = el('button', s.name, 'c'); b.dataset.i = s.kind === 'chapter' ? -1 : first; b.dataset.t = s.name;
+    b.onclick = () => { drawer(false); if (s.kind === 'chapter') ui.chapter(si - 1); else go(first); };
     $('list').append(b);
-    hall.stops.forEach((q, i) => { if (q.seg !== si || q.kind !== 'work') return; const w = el('button', q.name, 'w' + (q.entry.work.blank ? ' none' : '')); w.dataset.i = i; w.onclick = () => { drawer(false); go(i); }; $('list').append(w); });
+    hall.stops.forEach((q, i) => {
+      if (q.seg !== si || q.kind !== 'work') return; const k = q.entry.work, w = el('button', '', 'w' + (k.blank ? ' none' : '')), t = el('span', q.name); w.dataset.i = i; w.dataset.t = `${q.name} ${k.source || ''} ${k.description}`;
+      if (k.blank) w.append(el('i')); else { const m = el('img'); m.src = k.image; m.alt = ''; m.loading = 'lazy'; w.append(m); t.append(el('small', k.source)); }
+      w.append(t); w.onclick = () => { drawer(false); go(i); }; $('list').append(w);
+    });
   });
 
   // ---------- 操作 ----------
@@ -185,6 +224,7 @@ async function start() {
   const up = (e) => {
     if (!down || e.pointerId !== down.id) return; const tap = !down.moved && e.type === 'pointerup'; down = null; canvas.classList.remove('drag'); if (!tap) return;
     if ($('contents').classList.contains('on')) return drawer(false);
+    if (ui.popped()) return ui.pop();
     const h = pick(e.clientX, e.clientY); if (h) act(h);
   };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
@@ -192,26 +232,56 @@ async function start() {
     const u = h.object.userData;
     if (u.entry) { const i = hall.stops.findIndex((s) => s.entry === u.entry); stop = i; show(u.entry); travel(viewOf(u.entry), hall.stops[i].seg); here(); }
     else if (u.kind === 'book') about();
+    else if (u.kind === 'poster' || u.kind === 'stand') { shut(); ui.chapter(u.chapter); }
+    else if (u.kind === 'film') { shut(); cinema(); }
     else if (u.kind === 'last') go(hall.stops.length - 1);
     else if (u.kind === 'floor') { shut(); me.goal = null; me.walk = { x: h.point.x, z: h.point.z, stuck: 0 }; }
     else shut();
   }
-  const MOVE = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] };
+  const LOOK = { KeyQ: [1, 0], KeyE: [-1, 0], ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+  const MOVE = { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] };
   addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || !entered) return;
-    if (e.code === 'Escape') { if ($('contents').classList.contains('on')) { drawer(false); $('index').focus(); } else shut(true); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || !entered || document.querySelector('dialog[open]') || /^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) { if (e.code === 'Escape' && $('contents').classList.contains('on')) drawer(false); return; }
+    if (e.code === 'Escape') { if (ui.popped()) return ui.pop(); if ($('contents').classList.contains('on')) { drawer(false); $('index').focus(); } else shut(true); return; }
     if ($('page').contains(document.activeElement) && e.code.startsWith('Arrow')) return;
     if ($('contents').contains(document.activeElement)) return;
-    if (MOVE[e.code] || ['KeyQ', 'KeyE', 'ArrowLeft', 'ArrowRight'].includes(e.code)) { keys.add(e.code); e.preventDefault(); if (MOVE[e.code]) shut(); me.goal = me.walk = null; }
+    if (MOVE[e.code] || LOOK[e.code]) { keys.add(e.code); e.preventDefault(); if (MOVE[e.code]) shut(); me.goal = me.walk = null; }
   });
   addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
   $('prev').onclick = () => go(stop - 1, true); $('next').onclick = () => go(stop + 1, true);
   $('index').onclick = () => { const on = !$('contents').classList.contains('on'); if (on) shut(); drawer(on); };
-  $('help').onclick = help;
   $('contents').querySelector('.close').onclick = () => { drawer(false); $('index').focus(); }; $('page').querySelector('.close').onclick = () => shut(true);
 
+  // ---------- 功能介面 ----------
+  const side = (i, a) => { const s = hall.segs[i], z = s.z1 / 2, p = s.at(a * -3.2, 0, z); return { x: p.x, z: p.z, y: EYE, yaw: s.yaw - a * Math.PI / 2, pitch: .06 }; };
+  function views() {
+    if (!seg || seg < 0) return [
+      ...data.chapters.map((c, n) => [`${c.no}　${c.name}入口`, () => { const s = hall.segs[n + 1], p = s.at(0, 0, 5.1); glide({ x: p.x, z: p.z, y: EYE, yaw: s.yaw, pitch: .12 }); }]),
+      ['巨書與展名', () => go(0)], ['閱讀完整理念', about], ['形象影片銀幕', () => { const p = hall.segs[4].at(-4, 0, 6.6); glide({ x: p.x, z: p.z, y: EYE, yaw: .1, pitch: .16 }); }], ['看拱頂', () => glide({ x: 0, z: 6.4, y: EYE, yaw: 0, pitch: .85 })]];
+    const s = hall.segs[seg], at = (x, z, turn, pitch = .06) => { const p = s.at(x, 0, z); return { x: p.x, z: p.z, y: EYE, yaw: s.yaw + turn, pitch }; };
+    const out = ['回看中央大廳', () => glide(at(0, s.z1 + 6, Math.PI, .08))], home = ['返回中央大廳', () => go(0)];
+    if (s.kind !== 'chapter') return [['最後一頁', () => go(hall.stops.length - 1)], out, home];
+    return [['左牆', () => glide(side(seg, -1))], ['正前方', () => glide(at(0, -1, 0, .1))], ['右牆', () => glide(side(seg, 1))], out, ['主題簡介', () => ui.chapter(seg - 1)], home];
+  }
+  // 合照：借用展廳的攝影機，讓人物站在畫作旁
+  function shoot(e, a, w, h, target) {
+    const keep = { ...me }, k = scale, ratio = composer._pixelRatio, vis = hall.mirror.visible; busy = true;
+    const p = new THREE.Vector3(a * .45, 0, 6.6).applyMatrix4(e.matrix); Object.assign(me, { x: p.x, z: p.z, y: 2.05, yaw: e.yaw, pitch: -.035 }); pose(); camera.clearViewOffset();
+    renderer.setPixelRatio(1); renderer.setSize(w, h, false); composer.setPixelRatio(1); composer.setSize(w, h); camera.aspect = w / h; camera.fov = 46; camera.updateProjectionMatrix(); rig.updateMatrixWorld(true); camera.getWorldPosition(eye);
+    spot.position.set(.9, 7, 3.4).applyMatrix4(e.matrix); spot.target.position.set(.35, 2.2, 0).applyMatrix4(e.matrix); spot.target.updateMatrixWorld(); spot.intensity = 48; e.art.material.color.setScalar(.98); e.card.material.color.setScalar(.82);
+    for (const f of hall.fades) f.m.opacity = 0; mood.update(hall.segs.findIndex((s) => s.entries?.includes(e)), 9);
+    for (const f of hall.ticks) f(T, eye, h); composer.render(0); target.getContext('2d').drawImage(canvas, 0, 0, target.width, target.height);
+    Object.assign(me, keep); scale = k; hall.mirror.visible = vis; busy = false; lit = null; power = 0; resize(); pose();
+  }
+  const figure = studio({ scene, data, shoot, allowed: (x, z) => { const p = constrain(hall, new THREE.Vector3(x, 0, z), null); return Math.hypot(p.x - x, p.z - z) < .05; }, onWalk: (on, closed) => { $('tMe').classList.toggle('live', on); if (on && !closed) shut(); } });
+  const ui = controls({ hall, audio, mood, script, cinema, help, go, shut, toWork, toChapter, views, studio: figure, seg: () => Math.max(0, seg), take: () => { shut(); me.goal = me.walk = null; },
+    current: () => { const s = hall.stops[stop]; return s.kind === 'work' && !s.entry.work.blank ? s.entry.work.id : s.kind === 'epilogue' ? 'finale' : seg > 0 && seg <= data.chapters.length ? `chapter-${seg}` : 'prologue'; },
+    visit: (id) => { const it = script.find((q) => q.id === id); if (it.work) toWork(it.work); else if (it.chapter) toChapter(data.chapters.indexOf(it.chapter)); else go(id === 'finale' ? hall.stops.length - 1 : 0); } });
+  const spotted = () => hall.stops[stop].entry;
+  $('fRead').onclick = () => { const e = spotted(); show(e); glide(viewOf(e), 1); }; $('fVoice').onclick = () => audio.play(spotted().work.id); $('fVoice').dataset.voice = ''; $('fVoice').dataset.idle = '聽解說'; $('fPhoto').onclick = () => figure.open(spotted());
+
   function enter() {
-    if (entered) return; entered = true; body.classList.add('in'); $('dock').hidden = $('tools').hidden = false; here(); glide(viewStop(hall.stops[0]), 2.4);
+    if (entered) return; entered = true; leave(); audio.start(); body.classList.add('in'); $('dock').hidden = $('top').hidden = false; here(); if (!jump(landing)) glide(viewStop(hall.stops[0]), 2.4);
   }
   $('enter').onclick = enter;
 
@@ -221,23 +291,26 @@ async function start() {
   }
 
   // ---------- 每一格 ----------
-  const xr = setupXR({ renderer, scene, camera, rig, hall, me, $, enter, onEnd: () => { resize(); pose(); } });
+  const xr = setupXR({ renderer, scene, camera, rig, hall, me, $, enter, audio, chapters: data.chapters, onEnd: () => { resize(); pose(); } });
   const eye = new THREE.Vector3(), step = new THREE.Vector3(), from = new THREE.Vector3(), flame = new THREE.Vector3();
   const lamps = hall.segs.flatMap((s) => s.lights.filter((l) => l.c[2] / l.c[0] < .3 && l.p.y < 2).map((l) => l.p));
   let lit = null, power = 0, T = 0, last = performance.now(), slow = 0, frames = 0, spent = 0, tier = 0, epiloge = 0;
 
+  let moving = false;
   function move(dt) {
+    moving = !!me.goal;
     if (me.goal) {
       const g = me.goal; g.t = Math.min(1, g.t + dt / g.T); const k = g.t < .5 ? 4 * g.t ** 3 : 1 - (-2 * g.t + 2) ** 3 / 2;
       for (const q of ['x', 'z', 'y', 'yaw', 'pitch']) me[q] = g.a[q] + (g.b[q] - g.a[q]) * k;
       if (g.t >= 1) me.goal = null; return;
     }
     let sx = 0, sz = 0;
-    for (const k of keys) { if (MOVE[k]) { sx += MOVE[k][0]; sz += MOVE[k][1]; } if (k === 'KeyQ' || k === 'ArrowLeft') me.yaw += dt * 1.5; if (k === 'KeyE' || k === 'ArrowRight') me.yaw -= dt * 1.5; }
+    for (const k of keys) { if (MOVE[k]) { sx += MOVE[k][0]; sz += MOVE[k][1]; } if (LOOK[k]) { me.yaw += LOOK[k][0] * dt * 1.5; me.pitch += LOOK[k][1] * dt; } }
+    const { move: mv, look: lk } = ui.sticks; sx += mv[0]; sz += mv[1]; me.yaw -= lk[0] * dt * 1.7; me.pitch = Math.max(-1.2, Math.min(1.3, me.pitch - lk[1] * dt * 1.1)); moving = !!(sx || sz || me.walk);
     if (!sx && !sz && !me.walk) return;
     from.set(me.x, 0, me.z);
     if (me.walk) { step.set(me.walk.x - me.x, 0, me.walk.z - me.z); const d = step.length(); if (d < .12) { me.walk = null; return; } step.multiplyScalar(Math.min(1, d / .9) / d); }
-    else step.set(sx, 0, sz).normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, me.yaw);
+    else step.set(sx, 0, sz).clampLength(0, 1).applyAxisAngle(THREE.Object3D.DEFAULT_UP, me.yaw);
     // 被巨書擋住時沿著書緣繞行
     const bx = me.x - hall.BOOK.x, bz = me.z - hall.BOOK.z, bd = Math.hypot(bx, bz);
     if (bd < 3.6 && step.x * bx + step.z * bz < 0) { const s = Math.sign(bz * step.x - bx * step.z) || 1; step.set(bz / bd * s, 0, -bx / bd * s); }
@@ -256,6 +329,7 @@ async function start() {
 
   function frame(now) {
     const dt = Math.min(.05, (now - last) / 1000 || 0), raw = now - last; last = now; T += dt; const vr = renderer.xr.isPresenting;
+    if (busy || (!vr && ($('cinema').open || $('zoom').open || (!entered && !$('intro').paused && T > 1)))) return;
     if (vr) xr.update(dt); else {
       move(dt); pose();
       if (!entered && !calm) { me.yaw = Math.sin(T * .16) * .06; me.pitch = (portrait() ? .06 : .1) + Math.sin(T * .21) * .012; }
@@ -281,6 +355,8 @@ async function start() {
     lantern.position.lerp(flame, Math.min(1, dt * 5)); lantern.intensity = 2.2 + .5 * Math.sin(T * 11) * Math.sin(T * 6.3);
     if (i === hall.segs.length - 1 && entered) { epiloge += dt; hall.last.write(epiloge / 6.5); }
 
+    stage.update(T, eye, dt); mood.update(i, dt, vr); figure.update(me, camera, dt, T, moving, vr || !entered || !!open || !!(me.goal && lit && eye.distanceTo(lit.pos) < 6));
+    { const e = hall.stops[stop].entry, on = entered && !vr && !open && !turning && !me.goal && e && !e.work.blank && best === e && bd < 8; $('focus').hidden = !on; if (on) $('fVoice').dataset.voice = e.work.id; }
     // 章名只在所屬展間內顯現
     for (const f of hall.fades) { const on = f.on(i) ? 1 : 0; f.k ??= on; f.k += (on - f.k) * Math.min(1, dt * 2.5); f.m.opacity = f.k; }
     if (!vr && entered && !me.goal && !turning && !open) follow(i, best);
@@ -301,6 +377,6 @@ async function start() {
   }
   pose(); renderer.compile(scene, camera); frame(performance.now());
   renderer.setAnimationLoop(frame);
-  $('bar').style.transform = 'scaleX(1)'; body.classList.remove('loading'); $('enter').disabled = false; $('enter').textContent = '翻開故事';
-  if (location.hash === '#debug') window.tale = { tier: () => tier, hall, me, go, enter, place, camera, renderer, scene, rig, xr };
+  $('bar').style.transform = 'scaleX(1)'; body.classList.remove('loading'); $('enter').disabled = false; $('enter').textContent = '進入展廳';
+  if (location.hash === '#debug') window.tale = { tier: () => tier, hall, me, go, enter, place, camera, renderer, scene, rig, xr, ui, audio, mood, stage, figure, data };
 }
