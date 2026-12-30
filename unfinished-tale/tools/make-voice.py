@@ -35,5 +35,6 @@ for it in items:
     tts = tts or Qwen3TTSModel.from_pretrained(sys.argv[1], device_map='cpu', dtype=torch.float32)
     torch.manual_seed(seed); text = simple(it['text']).replace('「', '').replace('」', '').replace('〈', '，').replace('〉', '')
     wav, sr = tts.generate_voice_design(text=text, language='Chinese', instruct=how)
-    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'f32le', '-ar', str(sr), '-ac', '1', '-i', '-', '-af', 'highpass=f=55,loudnorm=I=-17:TP=-1.5:LRA=14,apad=pad_dur=.5', '-ar', '44100', '-b:a', '80k', str(f)], input=np.asarray(wav[0], 'f4').tobytes(), check=True)
+    if os.environ.get('RAW'): np.save(f"{os.environ['RAW']}/{it['id']}-{seed}.npy", wav[0])
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'f32le', '-ar', str(sr), '-ac', '1', '-i', '-', '-af', 'highpass=f=55,loudnorm=I=-17:TP=-1.5:LRA=14,apad=pad_dur=0.5', '-ar', '44100', '-b:a', '80k', str(f)], input=np.asarray(wav[0], 'f4').tobytes(), check=True)
     made[it['id']] = h; note.write_text(json.dumps(made, indent=1)); print(it['id'], round(len(wav[0]) / sr, 1), 's', flush=True)
