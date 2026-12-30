@@ -15,4 +15,4 @@
 - `js/studio.js`、`js/segment.js`：我的人物、去背、合照。照片只在觀眾的裝置上處理。模型為 MediaPipe Selfie Segmenter（Apache-2.0），由 `tools/pack-segmenter.py` 轉檔。
 - 展覽專書：`node tools/booklet.mjs 輸出.pdf`，上傳後把連結填進 `works.js` 的 `booklet`。
 - 分享捷徑：網址後加 `#work-05`、`#chapter-2`、`#book`、`#finale` 可直接到該處。
-- 語音由 Kokoro-82M-v1.1-zh（Apache-2.0）合成；`assets/media/score.mp3` 為本展原創配樂。
+- 語音由 Qwen3-TTS VoiceDesign（Apache-2.0）合成；`assets/media/score.mp3` 為本展原創配樂。
