@@ -26,7 +26,7 @@ MOOD = {
 }
 root = pathlib.Path(__file__).parent.parent; out = root / 'assets/voice'; out.mkdir(exist_ok=True)
 items = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', "import {script} from './js/script.js'; console.log(JSON.stringify(script))"], cwd=root))
-simple = OpenCC('tw2sp').convert; only = sys.argv[2:]; seed = int(os.environ.get('SEED', 11))
+simple = lambda t: OpenCC('tw2sp').convert(t).replace('擡', '抬').replace('牠', '它'); only = sys.argv[2:]; seed = int(os.environ.get('SEED', 11))
 note = out / 'made.json'; made = json.loads(note.read_text()) if note.exists() else {}
 todo = []
 for it in items:
