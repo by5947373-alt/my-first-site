@@ -1,0 +1,74 @@
+table '性別人數'
+
+	/// 有效聘僱許可移工，依性別
+	measure '有效聘僱人數（性別）' =
+			VAR y = MAX('年度'[年度])
+			RETURN CALCULATE(SUM('性別人數'[人數]), REMOVEFILTERS('年度'), '年度'[年度] = y)
+		formatString: #,0
+
+	column '年度'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 年度
+
+	column '國籍'
+		dataType: string
+		isHidden
+		summarizeBy: none
+		sourceColumn: 國籍
+
+	column '性別'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: 性別
+
+	column '人數'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: 人數
+
+	partition '性別人數' = m
+		mode: import
+		source =
+				let
+				    Source = #table(
+				        type table [年度 = Int64.Type, 國籍 = type text, 性別 = type text, 人數 = Int64.Type],
+				        {
+				            {112, "印尼", "男", 78924},
+				            {112, "印尼", "女", 165218},
+				            {112, "菲律賓", "男", 60731},
+				            {112, "菲律賓", "女", 85226},
+				            {112, "泰國", "男", 55406},
+				            {112, "泰國", "女", 10576},
+				            {112, "越南", "男", 138134},
+				            {112, "越南", "女", 69998},
+				            {112, "其他", "男", 0},
+				            {112, "其他", "女", 1},
+				            {113, "印尼", "男", 91628},
+				            {113, "印尼", "女", 180676},
+				            {113, "菲律賓", "男", 67587},
+				            {113, "菲律賓", "女", 89440},
+				            {113, "泰國", "男", 60084},
+				            {113, "泰國", "女", 10847},
+				            {113, "越南", "男", 151142},
+				            {113, "越南", "女", 73400},
+				            {113, "其他", "男", 0},
+				            {113, "其他", "女", 1},
+				            {114, "印尼", "男", 99292},
+				            {114, "印尼", "女", 194294},
+				            {114, "菲律賓", "男", 74701},
+				            {114, "菲律賓", "女", 95551},
+				            {114, "泰國", "男", 58228},
+				            {114, "泰國", "女", 10832},
+				            {114, "越南", "男", 157915},
+				            {114, "越南", "女", 75398},
+				            {114, "其他", "男", 0},
+				            {114, "其他", "女", 1}
+				        }
+				    )
+				in
+				    Source

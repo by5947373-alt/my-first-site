@@ -1,0 +1,16 @@
+model Model
+	culture: zh-TW
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	sourceQueryCulture: zh-TW
+
+annotation __PBI_TimeIntelligenceEnabled = 0
+
+ref table '年度'
+ref table '國籍'
+ref table '身分'
+ref table '國籍人數'
+ref table '性別人數'
+ref table '工作類別人數'
+ref table '行業國籍人數'
+ref table '歷年趨勢'
+ref table '資料說明'

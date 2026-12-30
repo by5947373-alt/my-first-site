@@ -1,0 +1,36 @@
+table '年度'
+
+	column '年度'
+		dataType: int64
+		isKey
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 年度
+
+	column '年度別'
+		dataType: string
+		summarizeBy: none
+		sortByColumn: '年度'
+		sourceColumn: 年度別
+
+	column '西元年'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 西元年
+
+	partition '年度' = m
+		mode: import
+		source =
+				let
+				    Source = #table(
+				        type table [年度 = Int64.Type, 年度別 = type text, 西元年 = Int64.Type],
+				        {
+				            {112, "112年底", 2023},
+				            {113, "113年底", 2024},
+				            {114, "114年底", 2025}
+				        }
+				    )
+				in
+				    Source

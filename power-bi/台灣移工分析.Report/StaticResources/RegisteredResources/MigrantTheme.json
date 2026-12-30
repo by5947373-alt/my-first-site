@@ -1,0 +1,33 @@
+{
+  "name": "MigrantTheme",
+  "dataColors": [
+    "#257de0",
+    "#f47230",
+    "#00b894",
+    "#f2a600",
+    "#ee7fac",
+    "#008a17",
+    "#6a4ce2",
+    "#ec4647"
+  ],
+  "background": "#FFFFFF",
+  "foreground": "#191919",
+  "tableAccent": "#6a4ce2",
+  "textClasses": {
+    "label": {
+      "fontFace": "Microsoft JhengHei UI",
+      "fontSize": 10,
+      "color": "#191919"
+    },
+    "title": {
+      "fontFace": "Microsoft JhengHei UI",
+      "fontSize": 12,
+      "color": "#191919"
+    },
+    "callout": {
+      "fontFace": "Microsoft JhengHei UI",
+      "fontSize": 24,
+      "color": "#191919"
+    }
+  }
+}

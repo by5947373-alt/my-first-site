@@ -1,0 +1,30 @@
+table '身分'
+
+	column '身分'
+		dataType: string
+		isKey
+		summarizeBy: none
+		sortByColumn: '身分序'
+		sourceColumn: 身分
+
+	column '身分序'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 身分序
+
+	partition '身分' = m
+		mode: import
+		source =
+				let
+				    Source = #table(
+				        type table [身分 = type text, 身分序 = Int64.Type],
+				        {
+				            {"產業移工", 1},
+				            {"社福移工", 2},
+				            {"聘僱許可失效", 3}
+				        }
+				    )
+				in
+				    Source

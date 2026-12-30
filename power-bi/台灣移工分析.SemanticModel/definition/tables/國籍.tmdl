@@ -1,0 +1,32 @@
+table '國籍'
+
+	column '國籍'
+		dataType: string
+		isKey
+		summarizeBy: none
+		sortByColumn: '國籍序'
+		sourceColumn: 國籍
+
+	column '國籍序'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 國籍序
+
+	partition '國籍' = m
+		mode: import
+		source =
+				let
+				    Source = #table(
+				        type table [國籍 = type text, 國籍序 = Int64.Type],
+				        {
+				            {"印尼", 1},
+				            {"越南", 2},
+				            {"菲律賓", 3},
+				            {"泰國", 4},
+				            {"其他", 5}
+				        }
+				    )
+				in
+				    Source

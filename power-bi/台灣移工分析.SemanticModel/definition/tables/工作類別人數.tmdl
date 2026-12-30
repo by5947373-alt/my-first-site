@@ -1,0 +1,77 @@
+table '工作類別人數'
+
+	/// 有效聘僱許可移工，依工作類別
+	measure '有效聘僱人數' =
+			VAR y = MAX('年度'[年度])
+			RETURN CALCULATE(SUM('工作類別人數'[人數]), REMOVEFILTERS('年度'), '年度'[年度] = y)
+		formatString: #,0
+
+	/// 所選年度減 112 年底
+	measure '有效聘僱增減' = [有效聘僱人數] - CALCULATE([有效聘僱人數], REMOVEFILTERS('年度'), '年度'[年度] = 112)
+		formatString: +#,0;-#,0;0
+
+	/// 112 年底為 0 時顯示空白
+	measure '有效聘僱增減率' = DIVIDE([有效聘僱增減], CALCULATE([有效聘僱人數], REMOVEFILTERS('年度'), '年度'[年度] = 112))
+		formatString: +0.0%;-0.0%;0.0%
+
+	column '年度'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 年度
+
+	column '類別'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: 類別
+
+	column '工作類別'
+		dataType: string
+		summarizeBy: none
+		sortByColumn: '工作類別序'
+		sourceColumn: 工作類別
+
+	column '工作類別序'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: 工作類別序
+
+	column '人數'
+		dataType: int64
+		isHidden
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: 人數
+
+	partition '工作類別人數' = m
+		mode: import
+		source =
+				let
+				    Source = #table(
+				        type table [年度 = Int64.Type, 類別 = type text, 工作類別 = type text, 工作類別序 = Int64.Type, 人數 = Int64.Type],
+				        {
+				            {112, "產業移工", "農林漁牧業", 1, 13497},
+				            {112, "產業移工", "製造業", 2, 428784},
+				            {112, "產業移工", "營建工程業", 3, 20948},
+				            {112, "產業移工", "廢棄物及資源回收", 4, 0},
+				            {112, "社福移工", "看護工", 5, 199466},
+				            {112, "社福移工", "家庭幫傭", 6, 1519},
+				            {113, "產業移工", "農林漁牧業", 1, 19038},
+				            {113, "產業移工", "製造業", 2, 458795},
+				            {113, "產業移工", "營建工程業", 3, 32305},
+				            {113, "產業移工", "廢棄物及資源回收", 4, 0},
+				            {113, "社福移工", "看護工", 5, 212805},
+				            {113, "社福移工", "家庭幫傭", 6, 1862},
+				            {114, "產業移工", "農林漁牧業", 1, 23371},
+				            {114, "產業移工", "製造業", 2, 482608},
+				            {114, "產業移工", "營建工程業", 3, 34305},
+				            {114, "產業移工", "廢棄物及資源回收", 4, 378},
+				            {114, "社福移工", "看護工", 5, 223562},
+				            {114, "社福移工", "家庭幫傭", 6, 1988}
+				        }
+				    )
+				in
+				    Source

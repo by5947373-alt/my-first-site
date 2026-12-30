@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "台灣移工分析"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "5b0f3c52-8f0e-4a57-9d0b-6c1f1f2a7d02"
+  }
+}

@@ -1,0 +1,31 @@
+relationship rel01
+	fromColumn: '國籍人數'.'年度'
+	toColumn: '年度'.'年度'
+
+relationship rel02
+	fromColumn: '性別人數'.'年度'
+	toColumn: '年度'.'年度'
+
+relationship rel03
+	fromColumn: '工作類別人數'.'年度'
+	toColumn: '年度'.'年度'
+
+relationship rel04
+	fromColumn: '行業國籍人數'.'年度'
+	toColumn: '年度'.'年度'
+
+relationship rel05
+	fromColumn: '國籍人數'.'國籍'
+	toColumn: '國籍'.'國籍'
+
+relationship rel06
+	fromColumn: '性別人數'.'國籍'
+	toColumn: '國籍'.'國籍'
+
+relationship rel07
+	fromColumn: '行業國籍人數'.'國籍'
+	toColumn: '國籍'.'國籍'
+
+relationship rel08
+	fromColumn: '國籍人數'.'身分'
+	toColumn: '身分'.'身分'
