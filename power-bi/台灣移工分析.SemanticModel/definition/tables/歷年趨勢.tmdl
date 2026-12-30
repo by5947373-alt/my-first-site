@@ -42,7 +42,7 @@ table '歷年趨勢'
 		source =
 				let
 				    Source = #table(
-				        type table [年度 = Int64.Type, 年底 = type text, 身分別 = type text, 身分別序 = Int64.Type, 人數 = Int64.Type],
+				        type table [年度 = Int64.Type, 年底 = text, 身分別 = text, 身分別序 = Int64.Type, 人數 = Int64.Type],
 				        {
 				            {105, "105年底", "產業移工", 1, 357997},
 				            {105, "105年底", "社福移工", 2, 204020},
@@ -78,3 +78,5 @@ table '歷年趨勢'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table

@@ -71,7 +71,7 @@ table '國籍人數'
 		source =
 				let
 				    Source = #table(
-				        type table [年度 = Int64.Type, 身分 = type text, 國籍 = type text, 人數 = Int64.Type],
+				        type table [年度 = Int64.Type, 身分 = text, 國籍 = text, 人數 = Int64.Type],
 				        {
 				            {112, "產業移工", "印尼", 87148},
 				            {112, "社福移工", "印尼", 156994},
@@ -122,3 +122,5 @@ table '國籍人數'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table

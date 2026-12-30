@@ -57,7 +57,7 @@ table '行業國籍人數'
 		source =
 				let
 				    Source = #table(
-				        type table [年度 = Int64.Type, 行業大類 = type text, 行業大類序 = Int64.Type, 細行業 = type text, 國籍 = type text, 人數 = Int64.Type],
+				        type table [年度 = Int64.Type, 行業大類 = text, 行業大類序 = Int64.Type, 細行業 = text, 國籍 = text, 人數 = Int64.Type],
 				        {
 				            {113, "農林漁牧業", 3, "農林漁牧業", "印尼", 9521},
 				            {113, "農林漁牧業", 3, "農林漁牧業", "菲律賓", 1299},
@@ -358,3 +358,5 @@ table '行業國籍人數'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table

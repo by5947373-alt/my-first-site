@@ -25,7 +25,7 @@ table '年度'
 		source =
 				let
 				    Source = #table(
-				        type table [年度 = Int64.Type, 年度別 = type text, 西元年 = Int64.Type],
+				        type table [年度 = Int64.Type, 年度別 = text, 西元年 = Int64.Type],
 				        {
 				            {112, "112年底", 2023},
 				            {113, "113年底", 2024},
@@ -34,3 +34,5 @@ table '年度'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table

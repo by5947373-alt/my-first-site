@@ -5,6 +5,8 @@ model Model
 
 annotation __PBI_TimeIntelligenceEnabled = 0
 
+annotation PBI_QueryOrder = ["年度", "國籍", "身分", "國籍人數", "性別人數", "工作類別人數", "行業國籍人數", "歷年趨勢", "資料說明"]
+
 ref table '年度'
 ref table '國籍'
 ref table '身分'

@@ -19,7 +19,7 @@ table '身分'
 		source =
 				let
 				    Source = #table(
-				        type table [身分 = type text, 身分序 = Int64.Type],
+				        type table [身分 = text, 身分序 = Int64.Type],
 				        {
 				            {"產業移工", 1},
 				            {"社福移工", 2},
@@ -28,3 +28,5 @@ table '身分'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table

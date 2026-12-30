@@ -19,7 +19,7 @@ table '國籍'
 		source =
 				let
 				    Source = #table(
-				        type table [國籍 = type text, 國籍序 = Int64.Type],
+				        type table [國籍 = text, 國籍序 = Int64.Type],
 				        {
 				            {"印尼", 1},
 				            {"越南", 2},
@@ -30,3 +30,5 @@ table '國籍'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table

@@ -23,7 +23,7 @@ table '資料說明'
 		source =
 				let
 				    Source = #table(
-				        type table [序 = Int64.Type, 項目 = type text, 說明 = type text],
+				        type table [序 = Int64.Type, 項目 = text, 說明 = text],
 				        {
 				            {1, "資料來源", "勞動部勞動統計查詢網（statdb.mol.gov.tw），原始提供單位為勞動部勞動力發展署。"},
 				            {2, "人數定義", "各年 12 月底在臺人數（存量），不是當年引進人次；三年數字不可相加。"},
@@ -39,3 +39,5 @@ table '資料說明'
 				    )
 				in
 				    Source
+
+	annotation PBI_ResultType = Table
