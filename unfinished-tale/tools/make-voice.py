@@ -34,8 +34,8 @@ for it in items:
     if it['id'] in only if only else made.get(it['id']) != h or not (out / f"{it['id']}.mp3").exists(): todo.append((it['id'], simple(it['text']).replace('「', '').replace('」', '').replace('〈', '，').replace('〉', ''), how, h))
 todo.sort(key=lambda t: len(t[1]))  # 長度相近的一起錄，較快
 tts = Qwen3TTSModel.from_pretrained(sys.argv[1], device_map='cpu', dtype=torch.float32) if todo else None
-for n in range(0, len(todo), 4):
-    part = todo[n:n + 4]; torch.manual_seed(seed)
+for n in range(0, len(todo), 2):  # 一次兩段，再多會用完 16 GB 記憶體
+    part = todo[n:n + 2]; torch.manual_seed(seed)
     wavs, sr = tts.generate_voice_design(text=[t[1] for t in part], language=['Chinese'] * len(part), instruct=[t[2] for t in part], temperature=1.0)
     for (id, _, _, h), wav in zip(part, wavs):
         if os.environ.get('RAW'): np.save(f"{os.environ['RAW']}/{id}-{seed}.npy", wav)
