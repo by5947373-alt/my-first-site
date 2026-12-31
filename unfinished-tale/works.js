@@ -22,7 +22,7 @@ export default {
   ],
 
   // 展覽專書（PDF）的下載連結，留空則不顯示按鈕
-  booklet: 'https://drive.google.com/file/d/1XtMnEjn6iR2HlG5IldicKLC59VgqgFr4/view',
+  booklet: 'https://drive.google.com/file/d/1MsVjdotQBqCL5qtBAncIwiz4yhqTDuDs/view',
 
   closing: [
     '每個故事都有結局，卻不是每個故事都得到幸福。',
@@ -80,7 +80,7 @@ export default {
     },
     {
       no: 8, id: 'nightingale', title: '被遺忘的歌聲', source: '取材自安徒生〈夜鶯〉',
-      image: 'assets/works/nightingale.webp', draft: true,
+      image: 'assets/works/nightingale.webp',
       description: '鑲滿寶石與齒輪的金鳥站在燭光裡，胸口的外殼已經裂開，背後還插著上緊發條的鑰匙。國王托著下巴凝視它；窗外的月光下，真正的夜鶯正在枝頭歌唱，身旁的鳥籠敞開著。\n金鳥只會重複同一首歌，卻得到了王座旁的位置；夜鶯唱得真切，卻被留在窗外。當人們只記得那個華麗的替身，真正的歌聲還有誰在聽？',
     },
   ],
