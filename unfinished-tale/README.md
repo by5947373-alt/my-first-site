@@ -11,7 +11,7 @@
 
 - `js/stage.js`：六種氛圍（`MOODS`）、自動玻璃門、懸吊海報、導言台、影片銀幕。
 - `js/ui.js`：開場短片、形象影片、上方工具列、語音與視角面板、主題簡介、目錄搜尋、雙搖桿。
-- `js/audio.js`、`js/script.js`：背景音樂、語音導覽與講稿。改過 `works.js` 的文字後重跑 `tools/make-voice.py`，錄音才會跟著更新；只換沒有錄音的作品時，會自動改用裝置朗讀。
+- `js/audio.js`、`js/script.js`：背景音樂、語音導覽與講稿。改過 `works.js` 的文字後一定要重跑 `tools/make-voice.py`（只重錄有變動的段落），再用 `tools/check-voice.py` 檢查，錄音和文字一起上線；只換沒有錄音的作品時，會自動改用裝置朗讀。
 - `js/studio.js`、`js/segment.js`：我的人物、去背、合照。照片只在觀眾的裝置上處理。模型為 MediaPipe Selfie Segmenter（Apache-2.0），由 `tools/pack-segmenter.py` 轉檔。
 - 展覽專書：`node tools/booklet.mjs 輸出.pdf`，上傳後把連結填進 `works.js` 的 `booklet`。
 - 分享捷徑：網址後加 `#work-05`、`#chapter-2`、`#book`、`#finale` 可直接到該處。
